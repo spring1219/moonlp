@@ -774,6 +774,7 @@ fn solve_socp_internal(
   }
   let m_lin = g_rows.length()
 
+  let cone_scales = Array::make(n_soc, 1.0)
   let soc_to_cone_idx = Array::make(n_soc, -1)
   for k = 0; k < n_soc; k = k + 1 {
     let sc = model.soc_constraints[k]
@@ -824,6 +825,24 @@ fn solve_socp_internal(
       }
       g_rows.push(rj)
       h_rhs.push(hj)
+    }
+    // Normalize uniformly small cone blocks before absolute IPM tolerances apply.
+    let first = cone_offs[soc_to_cone_idx[k]]
+    let mut magnitude = 0.0
+    for i = first; i < first + dim; i = i + 1 {
+      for v in g_rows[i] {
+        if v.abs() > magnitude { magnitude = v.abs() }
+      }
+      if h_rhs[i].abs() > magnitude { magnitude = h_rhs[i].abs() }
+    }
+    if magnitude > 0.0 && magnitude < 1.0 {
+      cone_scales[k] = magnitude
+      for i = first; i < first + dim; i = i + 1 {
+        h_rhs[i] = h_rhs[i] / magnitude
+        for j = 0; j < n; j = j + 1 {
+          g_rows[i][j] = g_rows[i][j] / magnitude
+        }
+      }
     }
   }
 
@@ -1462,7 +1481,7 @@ fn solve_socp_internal(
       let dim = cone_dims[cidx]
       let zk = Array::make(dim, 0.0)
       for j = 0; j < dim; j = j + 1 {
-        zk[j] = z[off + j]
+        zk[j] = z[off + j] / cone_scales[k]
       }
       soc_duals.push(zk)
     }
@@ -1555,6 +1574,19 @@ pub fn Model::solve_socp_certified(
   config~ : SolverConfig = SolverConfig::default(),
   cert_tol~ : Double = 1.0e-5,
 ) -> (Solution, SocpCertificate) {
+  let (sol, duals) = solve_socp_internal(self, config)
+  (sol, self.verify_socp_certificate(sol, duals, cert_tol~))
+}
+
+///|
+/// Solve once and return the Lorentz multipliers in original constraint order.
+pub fn Model::solve_socp_with_duals(self : Model, config~ : SolverConfig = SolverConfig::default()) -> (Solution, Array[Array[Double]]) {
+  solve_socp_internal(self, config)
+}
+
+///|
+/// Verify a supplied primal/dual witness without running the optimizer.
+pub fn Model::verify_socp_certificate(self : Model, sol : Solution, soc_duals : Array[Array[Double]], cert_tol~ : Double = 1.0e-5) -> SocpCertificate {
   let invalid : SocpCertificate = {
     primal_feasible: false,
     dual_conic_feasible: false,
@@ -1566,15 +1598,27 @@ pub fn Model::solve_socp_certified(
     dual_objective: 0.0,
     certified_optimal: false,
   }
-  let (sol, soc_duals) = solve_socp_internal(self, config)
-  if sol.status != Optimal {
-    return (sol, invalid)
+  if sol.status != Optimal || !is_finite_double(cert_tol) || cert_tol <= 0.0 ||
+    sol.primal.length() != self.vars.length() ||
+    sol.dual.length() != self.constraints.length() ||
+    soc_duals.length() != self.soc_constraints.length() {
+    return invalid
+  }
+  for value in sol.primal + sol.dual {
+    if !is_finite_double(value) { return invalid }
+  }
+  for k = 0; k < soc_duals.length(); k = k + 1 {
+    if soc_duals[k].length() != self.soc_constraints[k].norm_exprs.length() + 1 { return invalid }
+    for v in soc_duals[k] { if !is_finite_double(v) { return invalid } }
+  }
+  let objective = self.eval_objective(sol.primal)
+  if !is_finite_double(sol.objective) || !is_finite_double(objective) ||
+    (objective - sol.objective).abs() > cert_tol * (1.0 + objective.abs()) {
+    return invalid
   }
   if !self.has_soc_constraints() {
     let qcert = self.certify_qp_solution(sol, tol=cert_tol)
-    return (
-      sol,
-      {
+    return {
         primal_feasible: qcert.primal_feasible,
         dual_conic_feasible: qcert.dual_feasible,
         max_primal_violation: qcert.max_primal_violation,
@@ -1584,8 +1628,7 @@ pub fn Model::solve_socp_certified(
         primal_objective: qcert.primal_objective,
         dual_objective: qcert.dual_objective,
         certified_optimal: qcert.certified_optimal,
-      },
-    )
+      }
   }
 
   let n = self.vars.length()
@@ -1618,7 +1661,7 @@ pub fn Model::solve_socp_certified(
       h_act.push(row)
     }
     if !is_symmetric_psd(h_act, act_idx.length()) {
-      return (sol, invalid)
+      return invalid
     }
     let mut xqx = 0.0
     for i = 0; i < n; i = i + 1 {
@@ -1766,9 +1809,7 @@ pub fn Model::solve_socp_certified(
   let d_ok = max_dv <= cert_tol * scale
   let gap_ok = gap <= cert_tol * scale
 
-  (
-    sol,
-    {
+  {
       primal_feasible: p_ok,
       dual_conic_feasible: d_ok,
       max_primal_violation: max_pv,
@@ -1778,6 +1819,5 @@ pub fn Model::solve_socp_certified(
       primal_objective: p_obj,
       dual_objective: d_obj,
       certified_optimal: p_ok && d_ok && gap_ok,
-    },
-  )
+    }
 }

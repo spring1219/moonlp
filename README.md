@@ -8,6 +8,14 @@
 
 ---
 
+## 风险规划与独立验证
+
+运行 `moon run src/risk_demo --target js -- 5` 可观察允许超限概率为 5% 时的三项产量、利润、产能残差和对偶间隙。参数也支持 1 和 10。运行 `python verify/verify_live_risk.py` 会重新调用演示并与 SciPy 独立解比较。使用 `solve_socp_with_duals()` 可取得原模型各锥的乘子，再用 `verify_socp_certificate(solution, duals)` 单独验证。
+
+可导入的转换器位于 `spring1219/moonlp_interop/adapter`。检出此分支后可通过 MoonBit 工作区依赖使用；两个 spring1219 模块在本次核查的注册表索引中均未找到。对于极细椭圆等包含低于 QCP 回读精度的对角项的模型，调用 `to_lp_string_checked()` 可取得显式错误。
+
+规模实验可用 `moon run src/scale_bench --release --target js -- 128` 复现，参数支持 32、64、128。环形模型每行两个非零元，各规模重复求解 20 次并检查解析最优值。Windows 本地用三个独立 Node 进程测得每批中位耗时分别为 8、14、25 ms，进程峰值 RSS 中位数分别为 49956、50092、54448 KiB，含运行时开销。
+
 ## 与 `Freon793/moonopt` 的真实代码级互通与原地扩展（`interop_moonopt/`）
 
 本项目通过 MoonBit Workspace（[`moon.work`](moon.work)）在独立伴随模块 [`interop_moonopt/`](interop_moonopt/) 中**直接引入 `Freon793/moonopt@0.6.0`**（核心库 `spring1219/moonlp` 本身仍保持零外部依赖），提供内存转换器 `from_moonopt(@mopt_model.Model) -> @moonlp.Model` 与 MPS 无损交接。以下三组端到端实验均直接对 `from_moonopt()` 转换所得的同一模型原地追加非线性/锥/离散约束，并随 CI 三后端自动执行 `moon run interop_moonopt`：
@@ -105,7 +113,7 @@ let rsol = rocket.solve()       // Optimal 2-burn cost = 75.203126
 
 ## 测试与工程验收
 
-本地 JS、Wasm-GC、Native 各通过严格检查、95 项测试、示例、moonopt 互通和 18 项性能基准。两份 SciPy 脚本分别通过 7 项和 6 项与记录值的比对。
+本地 JS、Wasm-GC、Native 各通过严格检查、98 项测试、示例、moonopt 互通和 18 项性能基准。两份 SciPy 脚本分别通过 7 项和 6 项与记录值的比对。
 
 五个历史基准的处置、移除的公开接口与替代模型证明见[第三方数据核查表](THIRD_PARTY_DATA.md)。
 

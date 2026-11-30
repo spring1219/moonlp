@@ -96,8 +96,7 @@ def verify_vol_capped_cardinality_misocp():
     check("Volatility-Capped Cardinality MISOCP (K<=3, vol<=10.5%)", best_ret, 0.0811046240541594, tol=1e-6)
 
 
-def verify_chance_constrained_socp():
-    z_a = 1.644854
+def reference_production(z_a):
     mean = np.array([2.0, 3.0, 1.5])
     std = np.array([0.5, 0.8, 0.4])
     std2 = std * std
@@ -112,9 +111,9 @@ def verify_chance_constrained_socp():
         return -mean - z_a * (std2 * x) / s
 
     res = minimize(
-        lambda x: -float(profit @ x),
+        lambda x: -float(profit @ x) / 100.0,
         np.array([10.0, 10.0, 10.0]),
-        jac=lambda x: -profit,
+        jac=lambda x: -profit / 100.0,
         bounds=[(0.0, None)] * 3,
         constraints=[
             {"type": "ineq", "fun": lambda x: 40.0 - float(np.sum(x)), "jac": lambda x: -np.ones(3)},
@@ -124,6 +123,14 @@ def verify_chance_constrained_socp():
         options={"ftol": 1e-10, "maxiter": 500},
     )
     assert res.success, res.message
+    res.fun *= 100.0
+    return res
+
+
+def verify_chance_constrained_socp():
+    res = reference_production(1.644854)
+    mean = np.array([2.0, 3.0, 1.5])
+    std2 = np.square([0.5, 0.8, 0.4])
     sigma_x = math.sqrt(float(np.sum(std2 * res.x * res.x)))
     z_score = (100.0 - float(mean @ res.x)) / sigma_x
     exceed_prob = 0.5 * math.erfc(z_score / math.sqrt(2.0))

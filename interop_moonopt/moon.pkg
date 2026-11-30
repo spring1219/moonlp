@@ -1,4 +1,5 @@
 import {
+  "spring1219/moonlp_interop/adapter",
   "Freon793/moonopt",
   "Freon793/moonopt/model" @mopt_model,
   "Freon793/moonopt/format" @mopt_format,

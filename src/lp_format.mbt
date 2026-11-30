@@ -60,30 +60,30 @@ fn format_quad_matrix(model : Model, q : Array[Array[Double]]) -> String {
   for i = 0; i < n; i = i + 1 {
     for j = i; j < n; j = j + 1 {
       let c = if i == j { q[i][i] } else { 2.0 * q[i][j] }
-      if c.abs() < 1.0e-13 {
+      if c == 0.0 {
         continue
       }
       if !emitted {
         emitted = true
         if c < 0.0 {
           buf.write_string("- ")
-          if (-c - 1.0).abs() > 1.0e-12 {
+          if -c != 1.0 {
             buf.write_string((-c).to_string())
             buf.write_string(" ")
           }
-        } else if (c - 1.0).abs() > 1.0e-12 {
+        } else if c != 1.0 {
           buf.write_string(c.to_string())
           buf.write_string(" ")
         }
       } else if c < 0.0 {
         buf.write_string(" - ")
-        if (-c - 1.0).abs() > 1.0e-12 {
+        if -c != 1.0 {
           buf.write_string((-c).to_string())
           buf.write_string(" ")
         }
       } else {
         buf.write_string(" + ")
-        if (c - 1.0).abs() > 1.0e-12 {
+        if c != 1.0 {
           buf.write_string(c.to_string())
           buf.write_string(" ")
         }
@@ -144,7 +144,7 @@ fn try_extract_qcp_from_soc(
   if sc.norm_exprs.length() == 0 {
     let terms : Array[Term] = []
     for j = 0; j < n; j = j + 1 {
-      if rc[j].abs() >= 1.0e-13 {
+      if rc[j] != 0.0 {
         terms.push({ var_id: { index: j, }, coeff: -rc[j], })
       }
     }
@@ -161,7 +161,7 @@ fn try_extract_qcp_from_soc(
     let mut sum_is_const = alpha > 1.0e-12
     if sum_is_const {
       for j = 0; j < n; j = j + 1 {
-        if (lc[j] + rc[j]).abs() > 1.0e-11 {
+        if lc[j] + rc[j] != 0.0 {
           sum_is_const = false
           break
         }
@@ -189,7 +189,7 @@ fn try_extract_qcp_from_soc(
       }
       let terms : Array[Term] = []
       for j = 0; j < n; j = j + 1 {
-        if lin[j].abs() >= 1.0e-13 {
+        if lin[j] != 0.0 {
           terms.push({ var_id: { index: j, }, coeff: lin[j], })
         }
       }
@@ -202,7 +202,7 @@ fn try_extract_qcp_from_soc(
   let mut rhs_is_const = rd >= 0.0
   if rhs_is_const {
     for j = 0; j < n; j = j + 1 {
-      if rc[j].abs() > 1.0e-13 {
+      if rc[j] != 0.0 {
         rhs_is_const = false
         break
       }
@@ -227,7 +227,7 @@ fn try_extract_qcp_from_soc(
     }
     let terms : Array[Term] = []
     for j = 0; j < n; j = j + 1 {
-      if lin[j].abs() >= 1.0e-13 {
+      if lin[j] != 0.0 {
         terms.push({ var_id: { index: j, }, coeff: lin[j], })
       }
     }
@@ -308,6 +308,18 @@ pub fn Model::to_lp_string_checked(self : Model) -> Result[String, String] {
           "' to CPLEX .lp format (only linear, quadratic objective, convex QCP, and constant-RHS norm constraints are supported)",
         )
       Some((lterms, q_mat, q_rhs)) => {
+        // The QCP reader uses a pivot tolerance when lifting a PSD matrix.
+        // Reject tiny diagonal directions that could disappear on re-import.
+        let mut largest = 0.0
+        for i = 0; i < q_mat.length(); i = i + 1 {
+          if q_mat[i][i] > largest { largest = q_mat[i][i] }
+        }
+        for i = 0; i < q_mat.length(); i = i + 1 {
+          let d = q_mat[i][i]
+          if d > 0.0 && d <= 1.0e-13 * (1.0 + largest) {
+            return Err("QCP coefficient below supported round-trip precision in " + qname)
+          }
+        }
         let qstr = format_quad_matrix(self, q_mat)
         buf.write_string("  ")
         buf.write_string(qname)

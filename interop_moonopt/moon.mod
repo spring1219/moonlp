@@ -5,3 +5,7 @@ import {
   "Freon793/moonopt@0.6.0",
   "spring1219/moonlp@1.1.0",
 }
+
+license = "Apache-2.0"
+repository = "https://github.com/spring1219/moonlp"
+readme = "README.md"

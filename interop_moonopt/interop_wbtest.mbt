@@ -8,8 +8,8 @@ test "1. Exact linear equivalence & MPS handoff between moonopt and moonlp" {
   let s_mopt = @moonopt.solve(mopt)
   assert_eq(s_mopt.status, @moonopt.SolveStatus::Optimal)
 
-  // In-memory conversion via from_moonopt()
-  let mlp_mem = from_moonopt(mopt)
+  // In-memory conversion via @adapter.from_moonopt()
+  let mlp_mem = @adapter.from_moonopt(mopt)
   let s_mem = mlp_mem.solve()
   assert_eq(s_mem.status, @moonlp.Status::Optimal)
   assert_true((s_mopt.objective - s_mem.objective).abs() < 1.0e-7)
@@ -85,7 +85,7 @@ test "3. Direct extension of moonopt Unit Commitment MILP into Quadratic Fuel-Co
   assert_eq(s_lin.status, @moonopt.SolveStatus::Optimal)
 
   // Extend the exact moonopt MILP in-place with quadratic heat-rate curves a_g * p_g^2
-  let uc_miqp = from_moonopt(mopt_uc)
+  let uc_miqp = @adapter.from_moonopt(mopt_uc)
   let quad_a = [0.008, 0.012, 0.018, 0.025, 0.032]
   for g = 0; g < 5; g = g + 1 {
     uc_miqp.add_quad_obj_term({ index: g, }, { index: g, }, quad_a[g])

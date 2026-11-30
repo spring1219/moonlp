@@ -1,0 +1,6 @@
+import {
+  "moonbitlang/core/env",
+  "spring1219/moonlp",
+}
+
+pkgtype(kind: "executable")

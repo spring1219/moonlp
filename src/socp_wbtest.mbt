@@ -345,3 +345,38 @@ test "Test 88: Large-radius bounded SOCP (1e10) never misclassified as Unbounded
   let usol = unb.solve()
   assert_eq(usol.status, Unbounded)
 }
+
+///|
+test "uniformly scaled disk keeps its optimum" {
+  for scale in [1.0, 1.0e-6] {
+    let m = Model::new(Maximize)
+    let x = m.add_continuous_var("x", lb=-1.0e300, obj=1.0)
+    let y = m.add_continuous_var("y", lb=-1.0e300)
+    m.add_soc_constraint("disk", [LinearExpr::zero().add_term(x, scale), LinearExpr::zero().add_term(y, scale)], LinearExpr::zero().add_const(scale))
+    let (sol, cert) = m.solve_socp_certified()
+    assert_eq(sol.status, Optimal)
+    assert_approx(sol.objective, 1.0, 1.0e-6)
+    assert_true(cert.certified_optimal)
+  }
+}
+
+///|
+test "checked export rejects an ellipse below QCP reader precision" {
+  let m = Model::new(Maximize)
+  let x = m.add_continuous_var("x", obj=1.0)
+  let y = m.add_continuous_var("y")
+  m.add_soc_constraint("ellipse", [LinearExpr::zero().add_term(x, 1.0e-7), LinearExpr::zero().add_term(y, 1.0)], LinearExpr::zero().add_const(1.0))
+  assert_true(m.to_lp_string_checked() is Err(_))
+}
+
+///|
+test "detached conic witness rejects edited primal and cone multipliers" {
+  let m = build_chance_constrained_socp()
+  let (sol, z) = m.solve_socp_with_duals()
+  assert_true(m.verify_socp_certificate(sol, z).certified_optimal)
+  assert_false(m.verify_socp_certificate(sol, []).certified_optimal)
+  let bad = { ..sol, primal: [0.0, 0.0, 0.0] }
+  assert_false(m.verify_socp_certificate(bad, z).certified_optimal)
+  z[0][0] = -1.0
+  assert_false(m.verify_socp_certificate(sol, z).certified_optimal)
+}

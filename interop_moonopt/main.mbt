@@ -2,7 +2,7 @@
 /// Live Interoperability & Extension Bridge: `Freon793/moonopt` + `spring1219/moonlp`.
 ///
 /// Demonstrates directly in runnable MoonBit code:
-///   1. Direct in-memory conversion `from_moonopt(@mopt_model.Model) -> @moonlp.Model`
+///   1. Direct in-memory conversion `@adapter.from_moonopt(@mopt_model.Model) -> @moonlp.Model`
 ///      and zero-loss MPS handoff between `Freon793/moonopt` and `spring1219/moonlp`.
 ///   2. Reusing `@moonopt.solve` on linear LP / MILP baselines, then extending those exact
 ///      models in `moonlp` into SOCP (Chance-Constrained), MISOCP (Volatility-Capped
@@ -11,59 +11,6 @@
 ///   3. Live format-boundary proof: `@mopt_format.parse_mps` rejects `.qps` (`QUADOBJ`)
 ///      and `@mopt_format.read_lp` rejects CPLEX QCP `[ ... ] <= rhs`, whereas `moonlp`
 ///      parses, solves, and certifies them.
-
-///|
-/// Directly convert a `Freon793/moonopt/model.Model` into a `spring1219/moonlp.Model`
-/// so any existing `moonopt` linear model can be extended with quadratic objectives,
-/// convex quadratic constraints (QCQP), or Second-Order Cone constraints (SOCP/MISOCP).
-pub fn from_moonopt(src : @mopt_model.Model) -> @moonlp.Model {
-  let sense : @moonlp.Sense = match src.sense() {
-    Minimize => Minimize
-    Maximize => Maximize
-  }
-  let dst = @moonlp.Model::new(sense)
-  let ids : Array[@moonlp.VarId] = []
-  let obj_map = Array::make(src.num_vars(), 0.0)
-  let obj_terms = src.objective()
-  for k = 0; k < obj_terms.length(); k = k + 1 {
-    let (idx, coeff) = obj_terms[k]
-    obj_map[idx] = obj_map[idx] + coeff
-  }
-  for j = 0; j < src.num_vars(); j = j + 1 {
-    let v = src.get_var(j)
-    let lb = if v.lb <= -@mopt_model.infinite_bound * 0.5 {
-      -1.0e300
-    } else {
-      v.lb
-    }
-    let ub = if v.ub >= @mopt_model.infinite_bound * 0.5 {
-      1.0e300
-    } else {
-      v.ub
-    }
-    let kind : @moonlp.VarKind = if v.is_int {
-      if lb == 0.0 && ub == 1.0 { Binary } else { Integer }
-    } else {
-      Continuous
-    }
-    ids.push(dst.add_var(v.name, lb~, ub~, kind~, obj=obj_map[j]))
-  }
-  for i = 0; i < src.num_constraints(); i = i + 1 {
-    let c = src.constraint(i)
-    let terms : Array[@moonlp.Term] = []
-    for k = 0; k < c.terms.length(); k = k + 1 {
-      let (idx, coeff) = c.terms[k]
-      terms.push({ var_id: ids[idx], coeff, })
-    }
-    let rel : @moonlp.Relation = match c.rel {
-      LessEqual => Le
-      GreaterEqual => Ge
-      Equal => Eq
-    }
-    dst.add_constraint(c.name, terms, rel, c.rhs)
-  }
-  dst
-}
 
 ///|
 /// Build the deterministic linear production baseline natively in `Freon793/moonopt`.
@@ -161,7 +108,7 @@ fn extend_production_to_chance_socp(
   mopt_prod : @mopt_model.Model,
   z_alpha : Double,
 ) -> @moonlp.Model {
-  let m = from_moonopt(mopt_prod)
+  let m = @adapter.from_moonopt(mopt_prod)
   let x1 : @moonlp.VarId = { index: 0, }
   let x2 : @moonlp.VarId = { index: 1, }
   let x3 : @moonlp.VarId = { index: 2, }
@@ -194,7 +141,7 @@ fn extend_portfolio_to_vol_misocp(
     [0.0180, 0.0160, 0.0045, -0.0010, 0.0324, 0.0030],
     [0.0020, 0.0050, 0.0015, 0.0010, 0.0030, 0.0225],
   ]
-  let m = from_moonopt(mopt_port)
+  let m = @adapter.from_moonopt(mopt_port)
   let w : Array[@moonlp.VarId] = []
   let card_terms : Array[@moonlp.Term] = []
   for i = 0; i < 6; i = i + 1 {
@@ -236,7 +183,7 @@ fn main {
     "=== Live Interop & In-Place Extension: Freon793/moonopt@0.6.0 + spring1219/moonlp ===\n",
   )
 
-  // 1. Reuse moonopt on deterministic LP, hand off via MPS & from_moonopt(), then extend IN-PLACE to 95% Chance-Constrained SOCP
+  // 1. Reuse moonopt on deterministic LP, hand off via MPS & @adapter.from_moonopt(), then extend IN-PLACE to 95% Chance-Constrained SOCP
   let mopt_prod = build_moonopt_production_lp()
   let mopt_psol = @moonopt.solve(mopt_prod)
   let mps_text = @mopt_format.write_mps(mopt_prod)
@@ -249,7 +196,7 @@ fn main {
   let cc_model = extend_production_to_chance_socp(mopt_prod, 1.644854)
   let (cc_sol, cc_cert) = cc_model.solve_socp_certified()
   println(
-    "[1] Production Planning: moonopt Linear LP -> from_moonopt() + 95% Chance-Constrained SOCP",
+    "[1] Production Planning: moonopt Linear LP -> @adapter.from_moonopt() + 95% Chance-Constrained SOCP",
   )
   println(
     "    moonopt deterministic LP = \{mopt_psol.objective} (MPS handoff moonlp LP = \{mlp_lsol.objective}; 50% Gaussian exceedance risk)",
@@ -258,7 +205,7 @@ fn main {
     "    moonlp in-place SOCP = \{cc_sol.objective} (<= 5% exceedance risk) | Conic KKT = \{cc_cert.certified_optimal} (gap = \{cc_cert.duality_gap})\n",
   )
 
-  // 2. Portfolio: moonopt linear baseline -> extend IN-PLACE via from_moonopt() to Volatility-Capped Cardinality MISOCP + QPS rejection proof
+  // 2. Portfolio: moonopt linear baseline -> extend IN-PLACE via @adapter.from_moonopt() to Volatility-Capped Cardinality MISOCP + QPS rejection proof
   let mopt_port = build_moonopt_linear_portfolio()
   let mopt_port_sol = @moonopt.solve(mopt_port)
   let qps_text = @moonlp.build_markowitz_portfolio_qp().to_mps_string(
@@ -271,7 +218,7 @@ fn main {
   let misocp_port = extend_portfolio_to_vol_misocp(mopt_port, 3, 0.105)
   let misocp_sol = misocp_port.solve()
   println(
-    "[2] Portfolio Risk: moonopt Linear -> from_moonopt() + Volatility-Capped Cardinality MISOCP",
+    "[2] Portfolio Risk: moonopt Linear -> @adapter.from_moonopt() + Volatility-Capped Cardinality MISOCP",
   )
   println(
     "    moonopt linear max-return = \{mopt_port_sol.objective} (50% US_Eq + 50% Intl_Eq, ~18.4% volatility)",
@@ -281,17 +228,17 @@ fn main {
     "    moonlp in-place MISOCP (vol <= 10.5%, <= 3 assets) = \{misocp_sol.objective} | B&B nodes = \{misocp_sol.nodes_explored} | mip_gap = \{misocp_sol.mip_gap}\n",
   )
 
-  // 3. Unit Commitment: build MILP in moonopt, lift directly via from_moonopt(), add quadratic fuel curves -> MIQP
+  // 3. Unit Commitment: build MILP in moonopt, lift directly via @adapter.from_moonopt(), add quadratic fuel curves -> MIQP
   let mopt_uc = build_moonopt_uc_milp()
   let mopt_uc_sol = @moonopt.solve(mopt_uc)
-  let uc_extended = from_moonopt(mopt_uc)
+  let uc_extended = @adapter.from_moonopt(mopt_uc)
   let quad_a = [0.008, 0.012, 0.018, 0.025, 0.032]
   for g = 0; g < 5; g = g + 1 {
     uc_extended.add_quad_obj_term({ index: g, }, { index: g, }, quad_a[g])
   }
   let uc_miqp_sol = uc_extended.solve()
   println(
-    "[3] Thermal Unit Commitment: moonopt MILP -> from_moonopt() + Quadratic Heat-Rate MIQP",
+    "[3] Thermal Unit Commitment: moonopt MILP -> @adapter.from_moonopt() + Quadratic Heat-Rate MIQP",
   )
   println(
     "    moonopt linear MILP cost (omits a_g * p_g^2) = \{mopt_uc_sol.objective}",

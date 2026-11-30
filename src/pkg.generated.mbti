@@ -167,10 +167,12 @@ pub fn Model::solve(Self, config? : SolverConfig) -> Solution
 pub fn Model::solve_presolved(Self, config? : SolverConfig) -> Solution
 pub fn Model::solve_scaled(Self, passes? : Int32, config? : SolverConfig) -> (Solution, ScalingReport)
 pub fn Model::solve_socp_certified(Self, config? : SolverConfig, cert_tol? : Double) -> (Solution, SocpCertificate)
+pub fn Model::solve_socp_with_duals(Self, config? : SolverConfig) -> (Solution, Array[Array[Double]])
 pub fn Model::to_lp_string(Self) -> String
 pub fn Model::to_lp_string_checked(Self) -> Result[String, String]
 pub fn Model::to_mps_string(Self, name? : String) -> String
 pub fn Model::to_mps_string_checked(Self, name? : String) -> Result[String, String]
+pub fn Model::verify_socp_certificate(Self, Solution, Array[Array[Double]], cert_tol? : Double) -> SocpCertificate
 pub fn Model::verify_solution(Self, Solution, tol? : Double) -> Bool
 
 #derive(@debug.Debug)
