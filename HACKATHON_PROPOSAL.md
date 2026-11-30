@@ -59,5 +59,8 @@
   moon update && moon check --deny-warn && moon test --deny-warn
   moon run interop_moonopt
   moon run src/examples
+  moon run src/risk_demo --target js -- 5
+  moon run src/scale_bench --release --target js -- 64
+  python verify/verify_live_risk.py
   python verify/verify_qp_miqp.py && python verify/verify_socp_misocp.py
   ```

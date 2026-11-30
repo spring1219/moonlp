@@ -6,7 +6,7 @@
 ## 2. 项目简介
 `moonlp`（`v1.1.0`）是一个零外部依赖、全后端（`wasm-gc` / `js` / `native`）通用的纯 MoonBit 数学优化求解与证明扩展库，聚焦于**凸二次规划（QP）、混合整数二次规划（MIQP）、凸二次约束规划（QCQP）、二阶锥规划（SOCP / 旋转二阶锥）与混合整数二阶锥规划（MISOCP）**。
 
-项目在工作区伴随模块 `interop_moonopt/` 中直接集成 `Freon793/moonopt@0.6.0`，提供内存模型转换器 `from_moonopt(@mopt_model.Model) -> @moonlp.Model` 与 MPS 无损交接，使已有 `moonopt` 线性/MILP 模型可直接原地追加二次目标、二阶锥或凸二次约束并升级求解，同时配套独立 Wolfe-Conic 强对偶 KKT 证明器与 `.qps` / CPLEX QCP `.lp` 双向格式支持。
+项目在工作区伴随模块 `interop_moonopt/` 中直接集成 `Freon793/moonopt@0.6.0`，提供可独立导入的适配包 `spring1219/moonlp_interop/adapter`（`from_moonopt(@mopt_model.Model) -> @moonlp.Model`）与 MPS 无损交接，使已有 `moonopt` 线性/MILP 模型可直接原地追加二次目标、二阶锥或凸二次约束并升级求解，同时配套独立及离线分离式 Wolfe-Conic 强对偶 KKT 证明器（`solve_socp_with_duals` / `verify_socp_certificate`）与 `.qps` / CPLEX QCP `.lp` 双向格式支持。
 
 ## 3. 项目方向与通用性说明
 - **项目方向**：基础工具库 / 科学计算与运筹优化。
@@ -23,8 +23,8 @@
 - **统一代数建模 DSL**：支持 `Minimize`/`Maximize`、连续/一般整数/0-1 变量、二次目标、标准二阶锥（`add_soc_constraint`）、旋转二阶锥（`add_rotated_soc_constraint`）与凸二次约束主元 Cholesky 自动转锥（`add_quad_constraint`）。
 - **凸二次与二阶锥内点法引擎**：尺度归一化 Mehrotra 原始-对偶凸 QP 内点法（`solve_qp`）与 Nesterov-Todd 自缩放 Mehrotra 二阶锥内点法（`solve_socp`，自动对二次目标+锥约束执行 epigraph 提升）。
 - **混合整数非线性分支定界引擎**：Best-Bound `solve_miqp` 与 `solve_misocp`（在整数搜索节点上求解凸 QP / SOCP 松弛，配套多变量活动界传播与整数固定节点修复）。
-- **独立数学证明与数值诊断**：输出线性/二次/Wolfe-Conic 强对偶 KKT 证明（`solve_socp_certified` / `certify_qp_solution`）、Conic Farkas 不可行判定、基于验证锥衰退射线的无界判定与非凸检测（`NonConvex`）。
-- **工业标准格式与 `moonopt` 互通**：支持 `.qps`（`QUADOBJ`/`QMATRIX`）与 CPLEX 二次目标/凸 QCP `.lp` 双向无损往返（对一般仿射右端二阶锥通过 `to_lp_string_checked` / `to_mps_string_checked` 显式报错而非静默丢失）；通过 `interop_moonopt/` 直接集成 `Freon793/moonopt@0.6.0` 实现内存与 MPS 互通扩展。
+- **独立数学证明与数值诊断**：输出线性/二次/Wolfe-Conic 强对偶 KKT 证明（`solve_socp_certified` / `certify_qp_solution`），并支持分离式离线锥证书核验（`solve_socp_with_duals` / `verify_socp_certificate`，可拒绝被篡改的原始解或锥乘子）、小尺度锥归一化、Conic Farkas 不可行判定、基于验证锥衰退射线的无界判定与非凸检测（`NonConvex`）。
+- **工业标准格式与 `moonopt` 互通**：支持 `.qps`（`QUADOBJ`/`QMATRIX`）与 CPLEX 二次目标/凸 QCP `.lp` 双向无损往返（对一般仿射右端二阶锥及低于 QCP 回读精度的极细椭圆对角项通过 `to_lp_string_checked` / `to_mps_string_checked` 显式报错而非静默丢失）；通过 `interop_moonopt/adapter` 直接集成 `Freon793/moonopt@0.6.0` 实现内存与 MPS 互通扩展。
 
 ## 6. 原创 / 移植说明
 **原创项目**（Apache-2.0），核心求解算法（Mehrotra QP IPM、Nesterov-Todd Conic IPM、MIQP/MISOCP Branch-and-Bound、Wolfe-Conic KKT 证明器）及格式解析导出器均从零以纯 MoonBit 编写，非已有代码库直接翻译移植。
@@ -36,4 +36,6 @@
 - SciPy（`scipy.optimize.minimize`）：在 `verify/` 目录中用于对 13 组新增 QP / MIQP / SOCP / MISOCP 算例执行独立数值交叉验证。
 
 ## 8. GitHub 仓库链接
-[项目仓库](https://github.com/spring1219/moonlp)（`v1.1.0`）。GitHub Actions `wasm-gc` / `js` / `native` 三后端各通过 `--deny-warn` 严格检查、**98 项测试**（95 项核心 + 3 项 `Freon793/moonopt@0.6.0` 互通与 `adapter` 测试）、示例、风险梯度演示、规模测量及 18 项全自建性能基准；`verify-scipy` CI 通过实时 `verify_live_risk.py`（1%/5%/10% 实时对拍）及 13 组 QP/MIQP/SOCP/MISOCP 交叉核验。历史外部基准数据的来源核查、全面移除处置与自建替代说明见 [第三方数据核查表](../THIRD_PARTY_DATA.md)。
+[项目仓库](https://github.com/spring1219/moonlp)（`v1.1.0`，[GitHub Actions CI](https://github.com/spring1219/moonlp/actions/workflows/ci.yml)）。`wasm-gc` / `js` / `native` 三后端各通过 `--deny-warn` 严格检查、**98 项测试**（95 项核心 + 3 项 `Freon793/moonopt@0.6.0` 互通与 `adapter` 测试）、示例、风险梯度演示（`src/risk_demo`）、规模测量（`src/scale_bench`）及 18 项全自建性能基准；`verify-scipy` CI 实时调用 `verify_live_risk.py`（1%/5%/10% 实时对拍）并完成 13 组 QP/MIQP/SOCP/MISOCP 交叉核验。
+
+**第三方基准数据核查与合规处置**：历史提交中曾内嵌的 5 份外部基准（HiGHS `AVGAS`/`SMALL_MIP`、Netlib `AFIRO`/`ADLITTLE`、MIPLIB `FLUGPL`）及教材样例 `TESTPROB` 因无法逐项独立确认数据再分发授权范围，现已从 `main` 送审源码树及打包产物中全部移除，并全部替换为可独立解析/穷举验证的自建模型；逐项来源追溯、许可核查结论与自建替代说明详见 [第三方数据核查表](../THIRD_PARTY_DATA.md)。
