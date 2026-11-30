@@ -549,46 +549,42 @@ test "15. presolve singleton bound tightening & infeasibility shortcut" {
 }
 
 ///|
-test "16. Netlib MPS (.mps) standard format parser & solve (LP)" {
+test "16. MPS (.mps) standard format parser & solve (LP)" {
   let mps_text =
-    #|* Classic Netlib-style MPS LP example
-    #|NAME          TESTPROB
+    #|* Self-authored MPS LP fixture covering N/L/G/E rows and signed LO/UP bounds
+    #|NAME          SHIPPLAN
     #|ROWS
     #| N  COST
-    #| L  LIM1
-    #| G  LIM2
-    #| E  MYEQN
+    #| L  CAP
+    #| G  DEM
+    #| E  BAL
     #|COLUMNS
-    #|    XONE      COST                 1.0   LIM1                 1.0
-    #|    XONE      LIM2                 1.0
-    #|    YTWO      COST                 4.0   LIM1                 1.0
-    #|    YTWO      MYEQN               -1.0
-    #|    ZTHREE    COST                 9.0   LIM2                 1.0
-    #|    ZTHREE    MYEQN                1.0
+    #|    TRUCK     COST                 2.0   CAP                  1.0
+    #|    TRUCK     DEM                  1.0
+    #|    RAIL      COST                 5.0   CAP                  1.0
+    #|    RAIL      BAL                 -1.0
+    #|    AIR       COST                 7.0   DEM                  1.0
+    #|    AIR       BAL                  1.0
     #|RHS
-    #|    RHS1      LIM1                 5.0   LIM2                10.0
-    #|    RHS1      MYEQN                7.0
+    #|    RHS1      CAP                  6.0   DEM                 11.0
+    #|    RHS1      BAL                  8.0
     #|BOUNDS
-    #| UP BND1      XONE                 4.0
-    #| LO BND1      YTWO                -1.0
-    #| UP BND1      YTWO                 1.0
+    #| UP BND1      TRUCK                5.0
+    #| LO BND1      RAIL                -2.0
+    #| UP BND1      RAIL                 2.0
     #|ENDATA
-  // Minimize x + 4*y + 9*z
-  // s.t. x + y <= 5, x + z >= 10, -y + z == 7
-  //      0 <= x <= 4, -1 <= y <= 1, z >= 0
-  // Since z = 7 + y and x + z = x + y + 7 >= 10 -> x + y >= 3.
-  // Obj = x + 4*y + 9*(7 + y) = 63 + x + 13*y.
-  // To minimize, make y as small as possible: y = -1 -> z = 6, x + z >= 10 -> x >= 4 -> x = 4!
-  // Check: x=4, y=-1, z=6 -> x+y=3<=5, x+z=10>=10, -y+z=7==7 -> obj = 4 - 4 + 54 = 54.0!
+  // Minimize 2a + 5b + 7c s.t. a + b <= 6, a + c >= 11, -b + c == 8,
+  //   0 <= a <= 5, -2 <= b <= 2, c >= 0.
+  // Eliminating c = 8 + b gives 56 + 2a + 12b with a + b >= 3 -> (a,b,c) = (5,-2,6), opt = 42.0.
   let m = parse_mps(mps_text)
   let sol = m.solve()
   assert_eq(sol.status, Optimal)
   assert_true(m.verify_solution(sol))
-  assert_approx(sol.objective, 54.0, 1.0e-6)
+  assert_approx(sol.objective, 42.0, 1.0e-6)
 }
 
 ///|
-test "17. Netlib MPS Mixed-Integer (INTORG/INTEND) parser & solve" {
+test "17. MPS Mixed-Integer (INTORG/INTEND) parser & solve" {
   let mps_text =
     #|NAME          MIPDEMO
     #|ROWS
@@ -711,7 +707,7 @@ test "20. multi-period supply chain production & inventory LP" {
 }
 
 ///|
-test "21. Netlib MPS export -> parse_mps -> solve round-trip (LP & MILP)" {
+test "21. MPS export -> parse_mps -> solve round-trip (LP & MILP)" {
   // Build a mixed integer + continuous model, export to MPS, re-parse and verify identical optimum
   let m = Model::new(Minimize)
   let x = m.add_int_var("X1", lb=1.0, ub=6.0, obj=3.0)
@@ -1538,7 +1534,7 @@ test "47. [P1-2a] CPLEX .lp round-trip preserves positive and negative obj_const
 }
 
 ///|
-test "48. [P1-2b] Netlib MPS round-trip preserves OBJSENSE MAX, obj_constant & fixed binaries" {
+test "48. [P1-2b] MPS round-trip preserves OBJSENSE MAX, obj_constant & fixed binaries" {
   let m = Model::new(Maximize)
   let b1 = m.add_binary_var("B1", obj=5.0)
   let b2 = m.add_binary_var("B2", obj=3.0)

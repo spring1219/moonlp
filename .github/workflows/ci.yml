@@ -30,6 +30,8 @@ jobs:
           moon test --deny-warn --target ${{ matrix.target }}
           moon run src/examples --target ${{ matrix.target }}
           moon run interop_moonopt --target ${{ matrix.target }}
+          moon run src/risk_demo --target ${{ matrix.target }} -- 5
+          moon run src/scale_bench --release --target ${{ matrix.target }} -- 64
           moon bench --release --target ${{ matrix.target }}
 
   verify-scipy:
@@ -38,15 +40,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Install MoonBit toolchain
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> $GITHUB_PATH
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - name: Install NumPy & SciPy and cross-verify all 13 nonlinear/conic/mixed-integer models
+      - name: Install NumPy & SciPy and cross-verify live MoonBit risk demo + 13 nonlinear/conic models
         run: |
+          moon update
           python -m pip install --upgrade pip
           pip install "numpy>=1.26" "scipy>=1.13"
           python -c "import numpy, scipy; print('numpy:', numpy.__version__, 'scipy:', scipy.__version__)"
+          python verify/verify_live_risk.py
           python verify/verify_qp_miqp.py
           python verify/verify_socp_misocp.py

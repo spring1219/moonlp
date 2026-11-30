@@ -24,6 +24,6 @@
 
 ## 接口变更与外部复核
 
-移除 `netlib_afiro_mps()`、`netlib_adlittle_mps()`、`highs_avgas_mps()`、`highs_small_mip_mps()`、`miplib_flugpl_mps()`。示例的自建 MPS 入口为 `workshop_mps()`；其余替代数据位于白盒测试包内。
+移除 `netlib_afiro_mps()`、`netlib_adlittle_mps()`、`highs_avgas_mps()`、`highs_small_mip_mps()`、`miplib_flugpl_mps()`。示例的自建 MPS 入口为 `workshop_mps()`；其余替代数据位于白盒测试包内。此外，白盒测试 Test 16 原使用的常见教材示例 `TESTPROB` 也已替换为完全自建的 `SHIPPLAN` MPS 样例，确保送审工作树不含任何外部基准或外部文档 MPS 正文。
 
 如需自行复核外部算例，请从对应收录页核对使用条件，自行取得并在仓库外解压为本地 MPS 文本（Netlib 压缩格式的展开方法见其 README）。调用 `parse_mps(text)`，连续模型用 `solve_lp`，混合整数模型用 `solve_milp_branch_and_cut`，再用 `verify_solution` 核对可行性，并与来源记录的最优值比较。默认测试和性能基准均使用项目内的自建模型。

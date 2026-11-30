@@ -52,8 +52,8 @@
 
 ### 6. 客观工程验收与一键复现
 
-- 本地 JS、Wasm-GC、Native 各通过严格检查、95 项测试、示例、moonopt 互通和 18 项性能基准。两份 SciPy 脚本分别通过 7 项和 6 项与记录值的比对。 五份外部基准已移除，详见[第三方数据核查表](THIRD_PARTY_DATA.md)。
-- **独立 Python / SciPy 数值对拍 CI**：仓库提供 `verify/verify_qp_miqp.py` 与 `verify/verify_socp_misocp.py`（使用带解析雅可比的 SciPy SLSQP + 精确组合穷举，与记录的 MoonBit 求解结果交叉核验），已集成至 `.github/workflows/ci.yml` 的 `verify-scipy` 任务持续验收。
+- 工程验收与数据合规：JS、Wasm-GC、Native 三后端各通过 `--deny-warn` 严格检查、**98 项测试**（含 95 项核心测试 + 3 项 `moonopt` 互通测试）、`examples`、`interop_moonopt`、`risk_demo`、`scale_bench` 与 18 项全自建性能基准；历史内嵌的 5 份外部基准数据及教材示例已全部移除并替换为自建模型，逐项来源、许可核查与替代验证见 [第三方数据核查表](THIRD_PARTY_DATA.md)。
+- **独立 Python / SciPy 数值对拍 CI**：仓库提供 `verify/verify_live_risk.py`（实时调用 `moon run src/risk_demo` 跨 1%/5%/10% 风险档位与 SciPy 在线比对）以及 `verify/verify_qp_miqp.py`、`verify/verify_socp_misocp.py`（13 组非线性/锥/混合整数模型与记录值交叉核验），全部集成至 `.github/workflows/ci.yml` 持续验收。
 - **一键复现命令**：
   ```bash
   moon update && moon check --deny-warn && moon test --deny-warn
