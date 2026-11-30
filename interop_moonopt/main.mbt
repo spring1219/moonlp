@@ -186,7 +186,7 @@ fn main {
   // 1. Reuse moonopt on deterministic LP, hand off via MPS & @adapter.from_moonopt(), then extend IN-PLACE to 95% Chance-Constrained SOCP
   let mopt_prod = build_moonopt_production_lp()
   let mopt_psol = @moonopt.solve(mopt_prod)
-  let mps_text = @mopt_format.write_mps(mopt_prod)
+  let mps_text = @adapter.write_mps_checked(mopt_prod).unwrap()
   let mlp_prod_lin = try {
     @moonlp.parse_mps(mps_text, sense=Maximize)
   } catch {

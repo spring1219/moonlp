@@ -59,3 +59,9 @@ jobs:
           python verify/verify_live_risk.py
           python verify/verify_qp_miqp.py
           python verify/verify_socp_misocp.py
+
+      - name: Inspect core and interop package contents
+        run: |
+          moon package
+          (cd interop_moonopt && moon package)
+          python verify/verify_packages.py _build/publish/*.zip

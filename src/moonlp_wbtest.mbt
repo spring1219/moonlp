@@ -551,36 +551,38 @@ test "15. presolve singleton bound tightening & infeasibility shortcut" {
 ///|
 test "16. MPS (.mps) standard format parser & solve (LP)" {
   let mps_text =
-    #|* Self-authored MPS LP fixture covering N/L/G/E rows and signed LO/UP bounds
-    #|NAME          SHIPPLAN
+    #|NAME PACKSHIFT
     #|ROWS
-    #| N  COST
-    #| L  CAP
-    #| G  DEM
-    #| E  BAL
+    #| N COST
+    #| E STOCK
+    #| L HOURS
+    #| G COLD
     #|COLUMNS
-    #|    TRUCK     COST                 2.0   CAP                  1.0
-    #|    TRUCK     DEM                  1.0
-    #|    RAIL      COST                 5.0   CAP                  1.0
-    #|    RAIL      BAL                 -1.0
-    #|    AIR       COST                 7.0   DEM                  1.0
-    #|    AIR       BAL                  1.0
+    #| SMALL COST 1 STOCK 1
+    #| SMALL HOURS 2
+    #| LARGE COST 4 STOCK 2
+    #| LARGE HOURS 1 COLD 1
+    #| BUFFER STOCK -1
+    #| EXTRA COST 10 HOURS -1
+    #| EXTRA COLD 1
     #|RHS
-    #|    RHS1      CAP                  6.0   DEM                 11.0
-    #|    RHS1      BAL                  8.0
+    #| DAY STOCK 10 HOURS 7
+    #| DAY COLD 3
     #|BOUNDS
-    #| UP BND1      TRUCK                5.0
-    #| LO BND1      RAIL                -2.0
-    #| UP BND1      RAIL                 2.0
+    #| LO LIMIT BUFFER -2
+    #| UP LIMIT BUFFER 1
     #|ENDATA
-  // Minimize 2a + 5b + 7c s.t. a + b <= 6, a + c >= 11, -b + c == 8,
-  //   0 <= a <= 5, -2 <= b <= 2, c >= 0.
-  // Eliminating c = 8 + b gives 56 + 2a + 12b with a + b >= 3 -> (a,b,c) = (5,-2,6), opt = 42.0.
+  // STOCK and BUFFER >= -2 imply small + 2*large >= 8.
+  // 7/3 times this inequality minus 2/3 times the HOURS upper
+  // bound gives cost >= 14 + (10 - 2/3)*extra, attained below.
   let m = parse_mps(mps_text)
   let sol = m.solve()
   assert_eq(sol.status, Optimal)
   assert_true(m.verify_solution(sol))
-  assert_approx(sol.objective, 42.0, 1.0e-6)
+  assert_approx(sol.objective, 14.0, 1.0e-7)
+  for i, want in [2.0, 3.0, -2.0, 0.0] {
+    assert_approx(sol.primal[i], want, 1.0e-7)
+  }
 }
 
 ///|

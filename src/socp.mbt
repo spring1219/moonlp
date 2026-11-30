@@ -1688,7 +1688,9 @@ pub fn Model::verify_socp_certificate(self : Model, sol : Solution, soc_duals : 
     }
   }
   let at_y = Array::make(n, 0.0)
-  let mut dual_min_obj = self.obj_constant * sense_sign - quad_min_half
+  let mut dual_min_obj = -quad_min_half
+  let mut primal_variable_obj = sense_sign * quad_min_half
+  let mut dual_ok = true
   let mut max_dv = 0.0
   for i = 0; i < m; i = i + 1 {
     let c = self.constraints[i]
@@ -1700,6 +1702,7 @@ pub fn Model::verify_socp_certificate(self : Model, sol : Solution, soc_duals : 
       lhs = lhs + t.coeff * sol.primal[t.var_id.index]
       at_y[t.var_id.index] = at_y[t.var_id.index] + t.coeff * y_min
     }
+    if !is_finite_double(lhs) || !is_finite_double(c.rhs) { return invalid }
     let viol = match c.relation {
       Le => if lhs > c.rhs { lhs - c.rhs } else { 0.0 }
       Ge => if lhs < c.rhs { c.rhs - lhs } else { 0.0 }
@@ -1709,12 +1712,14 @@ pub fn Model::verify_socp_certificate(self : Model, sol : Solution, soc_duals : 
       max_pv = viol
     }
     match c.relation {
-      Le => if y_min > max_dv { max_dv = y_min }
-      Ge => if -y_min > max_dv { max_dv = -y_min }
+      Le => max_dv = @cmp.maximum(max_dv, y_min)
+      Ge => max_dv = @cmp.maximum(max_dv, -y_min)
       Eq => ()
     }
     dual_min_obj = dual_min_obj + y_min * c.rhs
   }
+
+  dual_ok = max_dv <= cert_tol
 
   // 2. SOC primal cone violation, dual Lorentz cone membership (z0 >= ||z_bar||_2),
   //    and G_soc^T z_soc accumulation into gradient
@@ -1725,23 +1730,14 @@ pub fn Model::verify_socp_certificate(self : Model, sol : Solution, soc_duals : 
     let zk = soc_duals[k]
     let dim = 1 + sc.norm_exprs.length()
 
-    let r0 = eval_linear_expr(sc.rhs_expr, sol.primal)
-    let mut ssq = 0.0
-    for j = 0; j < sc.norm_exprs.length(); j = j + 1 {
-      let e = eval_linear_expr(sc.norm_exprs[j], sol.primal)
-      ssq = ssq + e * e
-    }
-    let cv = d_sqrt(ssq) - r0
-    if cv > max_cv {
-      max_cv = cv
-    }
-    if -r0 > max_cv {
-      max_cv = -r0
-    }
+    max_cv = @cmp.maximum(max_cv, sc.primal_violation(sol.primal))
 
     // Dual Lorentz cone membership: z_k[0] >= ||z_k[1..dim-1]||_2
-    let z_tail = soc_tail_norm(zk, 0, dim)
+    let mut z_tail = 0.0
+    for j = 1; j < dim; j = j + 1 { z_tail = @math.hypot(z_tail, zk[j]) }
+    if !is_finite_double(z_tail) { return invalid }
     let z_viol = z_tail - zk[0]
+    if z_viol > cert_tol * @cmp.maximum(zk[0].abs(), z_tail) { dual_ok = false }
     if z_viol > max_dv {
       max_dv = z_viol
     }
@@ -1772,52 +1768,42 @@ pub fn Model::verify_socp_certificate(self : Model, sol : Solution, soc_duals : 
     let v = self.vars[j]
     let x = sol.primal[j]
     let s_j = q_min_x[j] + v.obj * sense_sign - at_y[j] + g_soc_t_z[j]
+    if !is_finite_double(s_j) { return invalid }
     let has_lb = v.lb > -inf_threshold
     let has_ub = v.ub < inf_threshold
+    let mut violation = 0.0
     if s_j > 0.0 {
-      if !has_lb {
-        if s_j > max_dv {
-          max_dv = s_j
-        }
-      } else {
-        if x - v.lb > cert_tol && s_j > max_dv {
-          max_dv = s_j
-        }
-        dual_min_obj = dual_min_obj + s_j * v.lb
-      }
+      if !has_lb || x - v.lb > cert_tol { violation = s_j }
+      if has_lb { dual_min_obj = dual_min_obj + s_j * v.lb }
     } else if s_j < 0.0 {
-      let mag = -s_j
-      if !has_ub {
-        if mag > max_dv {
-          max_dv = mag
-        }
-      } else {
-        if v.ub - x > cert_tol && mag > max_dv {
-          max_dv = mag
-        }
-        dual_min_obj = dual_min_obj - mag * v.ub
-      }
+      if !has_ub || v.ub - x > cert_tol { violation = -s_j }
+      if has_ub { dual_min_obj = dual_min_obj + s_j * v.ub }
     }
+    max_dv = @cmp.maximum(max_dv, violation)
+    let slope = v.obj.abs() + q_min_x[j].abs() + at_y[j].abs() + g_soc_t_z[j].abs()
+    if !is_finite_double(slope) { return invalid }
+    if violation > cert_tol * (1.0 + slope) { dual_ok = false }
+    primal_variable_obj = primal_variable_obj + v.obj * x
   }
 
   let p_obj = sol.objective
-  let d_obj = dual_min_obj * sense_sign
-  let gap = (p_obj - d_obj).abs()
-  let scale = 1.0 +
-    (if p_obj.abs() > d_obj.abs() { p_obj.abs() } else { d_obj.abs() })
+  let dual_variable_obj = dual_min_obj * sense_sign
+  let d_obj = self.obj_constant + dual_variable_obj
+  let gap = (primal_variable_obj - dual_variable_obj).abs()
+  if !is_finite_double(d_obj) || !is_finite_double(gap) { return invalid }
+  let scale = 1.0 + @cmp.maximum(primal_variable_obj.abs(), dual_variable_obj.abs())
   let p_ok = max_pv <= cert_tol && max_cv <= cert_tol
-  let d_ok = max_dv <= cert_tol * scale
   let gap_ok = gap <= cert_tol * scale
 
   {
       primal_feasible: p_ok,
-      dual_conic_feasible: d_ok,
+      dual_conic_feasible: dual_ok,
       max_primal_violation: max_pv,
       max_cone_violation: max_cv,
       max_dual_violation: max_dv,
       duality_gap: gap,
       primal_objective: p_obj,
       dual_objective: d_obj,
-      certified_optimal: p_ok && d_ok && gap_ok,
+      certified_optimal: p_ok && dual_ok && gap_ok,
     }
 }

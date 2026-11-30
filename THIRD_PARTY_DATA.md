@@ -24,6 +24,21 @@
 
 ## 接口变更与外部复核
 
-移除 `netlib_afiro_mps()`、`netlib_adlittle_mps()`、`highs_avgas_mps()`、`highs_small_mip_mps()`、`miplib_flugpl_mps()`。示例的自建 MPS 入口为 `workshop_mps()`；其余替代数据位于白盒测试包内。此外，白盒测试 Test 16 原使用的常见教材示例 `TESTPROB` 也已替换为完全自建的 `SHIPPLAN` MPS 样例，确保送审工作树不含任何外部基准或外部文档 MPS 正文。
+移除 `netlib_afiro_mps()`、`netlib_adlittle_mps()`、`highs_avgas_mps()`、`highs_small_mip_mps()`、`miplib_flugpl_mps()`。示例的自建 MPS 入口为 `workshop_mps()`；其余替代数据位于白盒测试包内。测试 16 的新夹具 `PACKSHIFT` 使用四个变量表示两种包装、库存调整与加班。它同时测试等式、上下限约束和有符号变量界限，约束和目标由测试内的模型给出，解析最优成本为 14。
 
-如需自行复核外部算例，请从对应收录页核对使用条件，自行取得并在仓库外解压为本地 MPS 文本（Netlib 压缩格式的展开方法见其 README）。调用 `parse_mps(text)`，连续模型用 `solve_lp`，混合整数模型用 `solve_milp_branch_and_cut`，再用 `verify_solution` 核对可行性，并与来源记录的最优值比较。默认测试和性能基准均使用项目内的自建模型。
+## 仍使用的经典数学算例
+
+默认白盒测试包含经典问题。下列条目说明公式、参数或图的来源线索。仓库中的 MoonBit/Python 建模代码用于回归测试，项目许可证不构成对参考文献的授权声明。
+
+| 算例 | 当前使用方式 |
+|---|---|
+| Beale 退化循环例 | `src/moonlp_wbtest.mbt` 测试 6 与 `verify/verify_oracle.py` 以变量和系数构建 LP。循环例的文献背景见 [E. M. L. Beale (1955)](https://doi.org/10.1002/nav.3800020406)。 |
+| Klee–Minty 立方体 | 测试 7 与 Python 验证脚本构造四维实例。参考 V. Klee、G. J. Minty，*How Good Is the Simplex Algorithm?* (1972)。 |
+| 最大流 | 测试 8 使用 Cormen、Leiserson、Rivest、Stein 的 *Introduction to Algorithms* 最大流章节中的六节点网络，代码按边容量和流量守恒建模，期望最大流为 23。 |
+| Gomory 割平面 | 测试 28 和 `verify/verify_v03.py` 以小整数系数构建测试；历史记录未给出这些参数的首发出处。 |
+
+## 分发包复核
+
+在同一检出的仓库根目录执行 `moon update && moon package`，再执行 `(cd interop_moonopt && moon package)`。运行 `python verify/verify_packages.py _build/publish/*.zip` 可输出两个 ZIP 的文件清单，并核对完整许可证和历史夹具特征。历史提交仍保留原数据，本文的移除结论限于送审源码快照及由它生成的分发包。
+
+如需自行复核外部算例，请从对应收录页核对使用条件，自行取得并在仓库外解压为本地 MPS 文本（Netlib 压缩格式的展开方法见其 README）。调用 `parse_mps(text)`，连续模型用 `solve_lp`，混合整数模型用 `solve_milp_branch_and_cut`，再用 `verify_solution` 核对可行性，并与来源记录的最优值比较。

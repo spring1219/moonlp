@@ -17,12 +17,12 @@ pub fn from_moonopt(src : @mopt_model.Model) -> @moonlp.Model {
   }
   for j = 0; j < src.num_vars(); j = j + 1 {
     let v = src.get_var(j)
-    let lb = if v.lb <= -@mopt_model.infinite_bound * 0.5 {
+    let lb = if v.lb <= -@mopt_model.infinite_bound {
       -1.0e300
     } else {
       v.lb
     }
-    let ub = if v.ub >= @mopt_model.infinite_bound * 0.5 {
+    let ub = if v.ub >= @mopt_model.infinite_bound {
       1.0e300
     } else {
       v.ub
@@ -49,4 +49,18 @@ pub fn from_moonopt(src : @mopt_model.Model) -> @moonlp.Model {
     dst.add_constraint(c.name, terms, rel, c.rhs)
   }
   dst
+}
+
+///|
+/// moonopt 0.6.0's MPS writer omits bounds starting at 1e29, while
+/// its model represents infinity with 1e30. Refuse that lossy interval.
+pub fn write_mps_checked(src : @mopt_model.Model) -> Result[String, String] {
+  for j = 0; j < src.num_vars(); j = j + 1 {
+    let v = src.get_var(j)
+    if (v.lb <= -1.0e29 && v.lb > -@mopt_model.infinite_bound) ||
+      (v.ub >= 1.0e29 && v.ub < @mopt_model.infinite_bound) {
+      return Err("moonopt MPS cannot preserve the finite bound on " + v.name)
+    }
+  }
+  Ok(@mopt_format.write_mps(src))
 }

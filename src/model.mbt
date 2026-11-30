@@ -282,6 +282,7 @@ pub fn Model::eval_objective(self : Model, x : Array[Double]) -> Double {
 fn psd_factor_rows(
   p_mat : Array[Array[Double]],
   n : Int32,
+  pivots? : Array[Int32],
 ) -> Array[Array[Double]]? {
   if n <= 0 {
     return Some([])
@@ -347,6 +348,7 @@ fn psd_factor_rows(
     for j = 0; j < n; j = j + 1 {
       r[j] = a[piv][j] / root
     }
+    if pivots is Some(indices) { indices.push(piv) }
     rows.push(r)
     for i = 0; i < n; i = i + 1 {
       let ri = r[i]
@@ -363,13 +365,34 @@ fn psd_factor_rows(
 
 ///|
 /// Evaluate an affine LinearExpr at primal point `x`.
-fn eval_linear_expr(expr : LinearExpr, x : Array[Double]) -> Double {
-  let mut v = expr.constant
+fn eval_linear_expr(expr : LinearExpr, x : Array[Double], scale : Double) -> Double {
+  let mut v = expr.constant / scale
   for k = 0; k < expr.terms.length(); k = k + 1 {
     let t = expr.terms[k]
-    v = v + t.coeff * x[t.var_id.index]
+    v = v + (t.coeff / scale) * x[t.var_id.index]
   }
   v
+}
+
+///|
+/// Measure a small cone in units of its largest affine coefficient or offset.
+/// Normalizing before evaluation also avoids squaring tiny raw coordinates.
+fn SocConstraint::primal_violation(self : SocConstraint, x : Array[Double]) -> Double {
+  let mut scale = 0.0
+  for expr in self.norm_exprs + [self.rhs_expr] {
+    scale = @cmp.maximum(scale, expr.constant.abs())
+    for t in expr.terms {
+      scale = @cmp.maximum(scale, t.coeff.abs())
+    }
+  }
+  if scale == 0.0 { return 0.0 }
+  scale = @cmp.minimum(1.0, scale)
+  let mut norm = 0.0
+  for expr in self.norm_exprs {
+    norm = @math.hypot(norm, eval_linear_expr(expr, x, scale))
+  }
+  let residual = norm - eval_linear_expr(self.rhs_expr, x, scale)
+  if is_finite_double(residual) { @cmp.maximum(0.0, residual) } else { 1.0e300 }
 }
 
 ///|
@@ -585,24 +608,8 @@ pub fn Model::verify_solution(
     }
   }
   // Verify Second-Order Cone constraints: ||norm_exprs(x)||_2 <= rhs_expr(x)
-  for s_idx = 0; s_idx < self.soc_constraints.length(); s_idx = s_idx + 1 {
-    let sc = self.soc_constraints[s_idx]
-    let rhs_v = eval_linear_expr(sc.rhs_expr, sol.primal)
-    if !is_finite_double(rhs_v) {
-      return false
-    }
-    let mut sum_sq = 0.0
-    for k = 0; k < sc.norm_exprs.length(); k = k + 1 {
-      let ek = eval_linear_expr(sc.norm_exprs[k], sol.primal)
-      if !is_finite_double(ek) {
-        return false
-      }
-      sum_sq = sum_sq + ek * ek
-    }
-    let nrm = d_sqrt(sum_sq)
-    if !is_finite_double(nrm) || rhs_v < -tol || nrm > rhs_v + tol {
-      return false
-    }
+  for cone in self.soc_constraints {
+    if cone.primal_violation(sol.primal) > tol { return false }
   }
   true
 }
@@ -681,31 +688,8 @@ fn Model::max_lp_violation(
       max_v = viol
     }
   }
-  for s_idx = 0; s_idx < self.soc_constraints.length(); s_idx = s_idx + 1 {
-    let sc = self.soc_constraints[s_idx]
-    let rhs_v = eval_linear_expr(sc.rhs_expr, sol.primal)
-    if !is_finite_double(rhs_v) {
-      return 1.0e300
-    }
-    let mut sum_sq = 0.0
-    for k = 0; k < sc.norm_exprs.length(); k = k + 1 {
-      let ek = eval_linear_expr(sc.norm_exprs[k], sol.primal)
-      if !is_finite_double(ek) {
-        return 1.0e300
-      }
-      sum_sq = sum_sq + ek * ek
-    }
-    let nrm = d_sqrt(sum_sq)
-    if !is_finite_double(nrm) {
-      return 1.0e300
-    }
-    let cv = if nrm > rhs_v { nrm - rhs_v } else { 0.0 }
-    if cv > max_v {
-      max_v = cv
-    }
-    if -rhs_v > max_v {
-      max_v = -rhs_v
-    }
+  for cone in self.soc_constraints {
+    max_v = @cmp.maximum(max_v, cone.primal_violation(sol.primal))
   }
   max_v
 }

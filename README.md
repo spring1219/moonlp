@@ -12,13 +12,13 @@
 
 运行 `moon run src/risk_demo --target js -- 5` 可观察允许超限概率为 5% 时的三项产量、利润、产能残差和对偶间隙。参数也支持 1 和 10。运行 `python verify/verify_live_risk.py` 会重新调用演示并与 SciPy 独立解比较。使用 `solve_socp_with_duals()` 可取得原模型各锥的乘子，再用 `verify_socp_certificate(solution, duals)` 单独验证。
 
-可导入的转换器位于 `spring1219/moonlp_interop/adapter`。检出本仓库后可通过 MoonBit 工作区依赖使用；两个 spring1219 模块在本次核查的注册表索引中均未找到。对于极细椭圆等包含低于 QCP 回读精度的对角项的模型，调用 `to_lp_string_checked()` 可取得显式错误。
+可导入的转换器位于 `spring1219/moonlp_interop/adapter`。检出本仓库后可通过 MoonBit 工作区依赖使用；两个 spring1219 模块在本次核查的注册表索引中均未找到。MPS 交接请调用 `@adapter.write_mps_checked(model)`。上游 0.6.0 的写出器会略去绝对值达到 `1e29` 的外侧界限，受检入口对仍属有限的此类界限返回 `Err`；内存适配可保留它们。凸 QCP 的 LP 导出会检查回读分解能否保留各二次方向，精度不足时返回 `Err`。离线锥证书按给定数值容差检查连续松弛的可行性、对偶条件和间隙。
 
 规模实验可用 `moon run src/scale_bench --release --target js -- 128` 复现，参数支持 32、64、128。环形模型每行两个非零元，各规模重复求解 20 次并检查解析最优值。Windows 本地用三个独立 Node 进程测得每批中位耗时分别为 8、14、25 ms，进程峰值 RSS 中位数分别为 49956、50092、54448 KiB，含运行时开销。
 
 ## 与 `Freon793/moonopt` 的真实代码级互通与原地扩展（`interop_moonopt/`）
 
-本项目通过 MoonBit Workspace（[`moon.work`](moon.work)）在独立伴随模块 [`interop_moonopt/`](interop_moonopt/) 中**直接引入 `Freon793/moonopt@0.6.0`**（核心库 `spring1219/moonlp` 本身仍保持零外部依赖），提供内存转换器 `from_moonopt(@mopt_model.Model) -> @moonlp.Model` 与 MPS 无损交接。以下三组端到端实验均直接对 `from_moonopt()` 转换所得的同一模型原地追加非线性/锥/离散约束，并随 CI 三后端自动执行 `moon run interop_moonopt`：
+本项目通过 MoonBit Workspace（[`moon.work`](moon.work)）在独立伴随模块 [`interop_moonopt/`](interop_moonopt/) 中**直接引入 `Freon793/moonopt@0.6.0`**（核心库 `spring1219/moonlp` 本身仍保持零外部依赖），提供内存转换器 `from_moonopt(@mopt_model.Model) -> @moonlp.Model` 和带界限检查的 MPS 交接（`write_mps_checked`）。以下三组端到端实验均直接对 `from_moonopt()` 转换所得的同一模型原地追加非线性/锥/离散约束，并随 CI 三后端自动执行 `moon run interop_moonopt`：
 
 | 实测场景 | `Freon793/moonopt@0.6.0` 线性基线实测 | `spring1219/moonlp` v1.1.0 原地扩展后新增可用结果 |
 | :--- | :--- | :--- |
@@ -35,12 +35,12 @@
 | 能力维度 | `Freon793/moonopt@0.6.0`（线性稀疏 LP/MILP） | `yujieMamba/moonqp`（连续 ADMM QP） | **`spring1219/moonlp` v1.1.0（本项目）** |
 | :--- | :---: | :---: | :---: |
 | **二阶锥规划（SOCP）** $\|A_k x+b_k\|_2 \le c_k^T x+d_k$ | 不支持 | 不支持 | **原生支持**（Nesterov-Todd 自缩放 Mehrotra 原始-对偶锥内点法 `solve_socp`） |
-| **凸二次约束规划（QCQP）** $\frac{1}{2}x^T P x + q^T x \le r$ | 不支持 | 不支持 | **原生支持**（`add_quad_constraint` 主元 Cholesky 自动无损二阶锥提升） |
+| **凸二次约束规划（QCQP）** $\frac{1}{2}x^T P x + q^T x \le r$ | 不支持 | 不支持 | **原生支持**（`add_quad_constraint` 主元 Cholesky 自动二阶锥提升） |
 | **混合整数二阶锥（MISOCP / MIQCQP）** | 不支持 | **明确不支持** | **原生支持**（`solve_misocp`：B&B + 节点 SOCP 松弛 + 活动界传播） |
 | **混合整数二次规划（MIQP）** | 不支持 | **明确不支持** | **原生支持**（`solve_miqp`：B&B + 节点凸 QP 松弛 + 固定整数修复） |
 | **锥不可行 / 验证射线无界 / 非凸诊断** | 仅 LP | **不支持** | **原生支持**（Conic Farkas `Infeasible` / 验证锥衰退射线 `Unbounded` / 非凸 `NonConvex`；证据不足时不误判无界） |
 | **独立锥 KKT & Wolfe 强对偶证明** | 仅线性 | 无强对偶证明 | **原生支持** `solve_socp_certified` & `certify_qp_solution` |
-| **`.qps` (`QUADOBJ`) & CPLEX 二次/QCP `.lp`** | 仅线性 MPS/LP | **不支持** | **支持 LP/MILP/QP/MIQP 及凸 QCP/常右端球约束双向无损往返**；一般仿射右端二阶锥经 `to_lp_string_checked` / `to_mps_string_checked` 显式报错而非静默丢失 |
+| **`.qps` (`QUADOBJ`) & CPLEX 二次/QCP `.lp`** | 仅线性 MPS/LP | **不支持** | **支持 LP/MILP/QP/MIQP 及凸 QCP/常右端球约束格式往返（限可表示的模型）**；一般仿射右端二阶锥经 `to_lp_string_checked` / `to_mps_string_checked` 显式报错而非静默丢失 |
 | **大规模稀疏纯线性 LP/MILP** | **强项（推荐）** | 不支持 | 兼容支持（大规模纯线性稀疏问题推荐优先使用 `moonopt`） |
 
 ---
@@ -113,12 +113,12 @@ let rsol = rocket.solve()       // Optimal 2-burn cost = 75.203126
 
 ## 测试与工程验收
 
-本地 JS、Wasm-GC、Native 各通过严格检查、98 项测试、示例、moonopt 互通和 18 项性能基准。两份 SciPy 脚本分别通过 7 项和 6 项与记录值的比对。
+本地 JS、Wasm-GC、Native 各通过严格检查、103 项测试、示例、moonopt 互通和 18 项性能基准。两份 SciPy 脚本分别通过 7 项和 6 项与记录值的比对。
 
-五个历史基准的处置、移除的公开接口与替代模型证明见[第三方数据核查表](THIRD_PARTY_DATA.md)。
+五份历史 MPS 正文的移除记录、替代模型验证和保留的经典数学算例出处见[第三方数据核查表](THIRD_PARTY_DATA.md)。
 
-- **`Freon793/moonopt@0.6.0` 实时互通与原地扩展测试（3 项，`interop_moonopt/`）**：`from_moonopt()` 内存转换与 MPS 无损交接等价校验、生产规划 LP 原地扩展 95% 机会约束 SOCP、投资组合线性基线原地扩展波动率上限 MISOCP、`moonopt` 拒绝 `.qps QUADOBJ` 与无法求解 CPLEX QCP `.lp` 边界校验、`moonopt` MILP 原地扩展二次热耗 MIQP 验证。
-- **SOCP / 旋转二阶锥 / QCQP / MISOCP 引擎（15 项专项测试）**：最小包围圆 + 独立锥 KKT 认证、`add_quad_constraint` 自动二阶锥提升与非凸拦截、分离二阶锥 Conic Farkas 不可行证明、椭球鲁棒投资组合 SOCP、波动率硬上限基数约束 MISOCP、95% 高斯机会约束规划 SOCP、2D 圆推力火箭制导 SOCP & 2 次点火 MISOCP、旋转二阶锥双曲几何均值（`add_rotated_soc_constraint`）、二次目标+二阶锥真实 Wolfe-Conic 强对偶认证（`gap=2.02e-6`）、CPLEX QCP `.lp` 解析与双向无损往返 + 一般二阶锥与低于回读精度极细椭圆导出显式拒收（`to_lp_string_checked` / `to_mps_string_checked`）、大半径有界锥（`||(x,y)||_2 <= 1e10`）与 `1e-6` 缩放小圆盘稳定求解、以及离线分离式锥证书校验与篡改反例（`solve_socp_with_duals` / `verify_socp_certificate`）。
+- **`Freon793/moonopt@0.6.0` 实时互通与原地扩展测试（5 项，`interop_moonopt/`）**：`from_moonopt()` 内存转换和带界限检查的 MPS 交接（`write_mps_checked`）等价校验、生产规划 LP 原地扩展 95% 机会约束 SOCP、投资组合线性基线原地扩展波动率上限 MISOCP、`moonopt` 拒绝 `.qps QUADOBJ` 与无法求解 CPLEX QCP `.lp` 边界校验、`moonopt` MILP 原地扩展二次热耗 MIQP 验证。
+- **SOCP / 旋转二阶锥 / QCQP / MISOCP 引擎（18 项专项测试）**：最小包围圆 + 独立锥 KKT 认证、`add_quad_constraint` 自动二阶锥提升与非凸拦截、分离二阶锥 Conic Farkas 不可行证明、椭球鲁棒投资组合 SOCP、波动率硬上限基数约束 MISOCP、95% 高斯机会约束规划 SOCP、2D 圆推力火箭制导 SOCP & 2 次点火 MISOCP、旋转二阶锥双曲几何均值（`add_rotated_soc_constraint`）、二次目标+二阶锥真实 Wolfe-Conic 强对偶认证（`gap=2.02e-6`）、CPLEX QCP `.lp` 解析与格式往返（限可表示的模型） + 一般二阶锥与低于回读精度极细椭圆导出显式拒收（`to_lp_string_checked` / `to_mps_string_checked`）、大半径有界锥（`||(x,y)||_2 <= 1e10`）与 `1e-6` 缩放小圆盘稳定求解、以及离线分离式锥证书校验与篡改反例（`solve_socp_with_duals` / `verify_socp_certificate`）。
 - **QP / MIQP 引擎（13 项专项测试）**：解析 2D 凸 QP、凹目标最大化与弱有效约束退化、纯等式快速路径、非凸/不可行/无界拦截、Markowitz 有效前沿、基数约束选股 MIQP、8 步饱和 MPC、秩 2 半正定 SVM 对偶、单纯形最小二乘与 `.lp`/`.qps` `QUADOBJ` 往返、纯整数二次追踪 MIQP、电力机组组合 UC-MIQP、$L_0$ 稀疏岭回归 MIQP、推力死区混杂 MPC MIQP。
 - **LP / MILP 兼容基线**覆盖自建 MPS 车间与配送模型、固定种子稀疏模型、RANGES 区间产能、整数排班、GMI 割平面及 Ruiz 缩放。
 
@@ -136,7 +136,7 @@ moonlp/
 ├── interop_moonopt/
 │   ├── adapter/                  # 可导入转换器包 spring1219/moonlp_interop/adapter
 │   ├── main.mbt                  # 3 组 Freon793/moonopt@0.6.0 原地扩展实跑演示
-│   └── interop_wbtest.mbt        # 3 项实时互通与格式边界测试
+│   └── interop_wbtest.mbt        # 5 项实时互通与格式边界测试
 ├── .github/workflows/ci.yml      # wasm-gc / js / native 三后端 --deny-warn + bench + SciPy 实时验证
 ├── src/
 │   ├── types.mbt                 # 核心类型（SocConstraint、QuadTerm、NonConvex、LinearExpr）
@@ -144,16 +144,16 @@ moonlp/
 │   ├── socp.mbt                  # Nesterov-Todd 自缩放 Mehrotra 二阶锥内点法 + 离线 Conic KKT 证明器
 │   ├── misocp.mbt                # Best-Bound Branch-and-Bound MISOCP / MIQCQP 引擎
 │   ├── benchmarks_socp.mbt       # 6 个 SOCP / QCQP / MISOCP 真实模型（鲁棒组合/波动率MISOCP/机会约束/圆推力火箭/最小包围圆）
-│   ├── socp_wbtest.mbt           # 15 项 SOCP / QCQP / MISOCP / QCP 往返、缩放与离线证书专项测试
+│   ├── socp_wbtest.mbt           # 18 项 SOCP / QCQP / MISOCP / QCP 往返、缩放与离线证书专项测试
 │   ├── qp.mbt / miqp.mbt         # 尺度归一化 Mehrotra 凸 QP 内核 & Best-Bound MIQP 引擎
 │   ├── benchmarks_qp.mbt         # 8 个 QP / MIQP 模型（含 UC-MIQP、L0 岭回归、死区 MPC、Markowitz MIQP）
 │   ├── qp_wbtest.mbt             # 13 项 QP / MIQP 与 .qps/.lp 格式往返测试
 │   ├── certificate.mbt           # 线性 KKT + 二次 KKT / Wolfe 强对偶独立证明器
 │   ├── lp_format.mbt / mps_format.mbt # CPLEX 二次/QCP .lp & MPS / QPS (QUADOBJ/QMATRIX) 解析导出
 │   ├── simplex.mbt / dual_simplex.mbt / scaling.mbt / milp.mbt / warm_bb.mbt / cuts.mbt / branch_and_cut.mbt / presolve.mbt / sensitivity.mbt
-│   ├── moonlp_wbtest.mbt / review_regression_wbtest.mbt # 67 项自建 LP/MILP 单元测试与回归集
-│   ├── moonlp_bench_wbtest.mbt   # 18 项官方 moon bench --release 性能基准（全自建模型）
-│   ├── examples/main.mbt         # 18 合 1 CLI 演示
+│   ├── moonlp_wbtest.mbt / review_regression_wbtest.mbt # 67 项 LP/MILP 单元测试与回归集
+│   ├── moonlp_bench_wbtest.mbt   # 18 项官方 moon bench --release 性能基准
+│   ├── examples/main.mbt         # 求解与格式示例
 │   ├── risk_demo/main.mbt        # 1% / 5% / 10% 机会约束风险梯度可复现演示
 │   └── scale_bench/main.mbt      # 32 / 64 / 128 规模环状稀疏 LP 耗时与内存测量入口
 └── verify/

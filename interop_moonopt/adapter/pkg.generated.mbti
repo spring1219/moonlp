@@ -9,6 +9,8 @@ import {
 // Values
 pub fn from_moonopt(@model.Model) -> @moonlp.Model
 
+pub fn write_mps_checked(@model.Model) -> Result[String, String]
+
 // Errors
 
 // Types and methods

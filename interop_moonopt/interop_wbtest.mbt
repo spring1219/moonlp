@@ -15,7 +15,7 @@ test "1. Exact linear equivalence & MPS handoff between moonopt and moonlp" {
   assert_true((s_mopt.objective - s_mem.objective).abs() < 1.0e-7)
 
   // MPS text handoff via @mopt_format.write_mps -> @moonlp.parse_mps
-  let mps = @mopt_format.write_mps(mopt)
+  let mps = @adapter.write_mps_checked(mopt).unwrap()
   let mlp_mps = @moonlp.parse_mps(mps, sense=Maximize)
   let s_mps = mlp_mps.solve()
   assert_eq(s_mps.status, @moonlp.Status::Optimal)
@@ -96,4 +96,38 @@ test "3. Direct extension of moonopt Unit Commitment MILP into Quadratic Fuel-Co
   assert_true((s_miqp.objective - 3308.3).abs() < 1.0e-3)
   // True quadratic cost strictly exceeds linearized moonopt MILP cost
   assert_true(s_miqp.objective > s_lin.objective)
+}
+
+///|
+test "adapter preserves finite large upper and lower bounds and maps sentinels" {
+  let m = @mopt_model.Model::new(Maximize)
+  let x = m.add_var("x", ub=6.0e29)
+  let y = m.add_var("y", lb=-6.0e29, ub=0.0)
+  m.set_objective([(x, 1.0), (y, -1.0)])
+  let source = @moonopt.solve(m)
+  let dest = @adapter.from_moonopt(m).solve()
+  assert_eq(source.status, @moonopt.SolveStatus::Optimal)
+  assert_eq(dest.status, @moonlp.Status::Optimal)
+  assert_eq(dest.objective, source.objective)
+  assert_eq(dest.primal, [6.0e29, -6.0e29])
+  m.set_var_bounds(x, 0.0, @mopt_model.infinite_bound)
+  assert_eq(@adapter.from_moonopt(m).solve().status, @moonlp.Status::Unbounded)
+}
+
+///|
+test "checked moonopt MPS handoff rejects bounds the upstream writer omits" {
+  let m = @mopt_model.Model::new(Maximize)
+  let x = m.add_var("x")
+  m.set_objective([(x, 1.0)])
+  for bound in [1.0e29, 2.0e29, 6.0e29] {
+    m.set_var_bounds(x, 0.0, bound)
+    assert_true(@adapter.write_mps_checked(m) is Err(_))
+    m.set_var_bounds(x, -bound, 0.0)
+    assert_true(@adapter.write_mps_checked(m) is Err(_))
+  }
+  m.set_var_bounds(x, 0.0, 9.0e28)
+  let text = @adapter.write_mps_checked(m).unwrap()
+  let round_trip = @moonlp.parse_mps(text).solve()
+  assert_eq(round_trip.status, @moonlp.Status::Optimal)
+  assert_true((round_trip.objective / 9.0e28 - 1.0).abs() < 1.0e-14)
 }

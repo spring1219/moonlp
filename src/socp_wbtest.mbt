@@ -380,3 +380,48 @@ test "detached conic witness rejects edited primal and cone multipliers" {
   z[0][0] = -1.0
   assert_false(m.verify_socp_certificate(sol, z).certified_optimal)
 }
+
+///|
+test "detached certificate must reject x=2 for abs(x)<=1 at either scale" {
+  for s in [1.0, 1.0e-6] {
+    let m = Model::new(Maximize)
+    let x = m.add_continuous_var("x", obj=1.0)
+    m.add_soc_constraint("cap", [LinearExpr::from_var(x, coeff=s)], LinearExpr::zero().add_const(s))
+    let (sol, z) = m.solve_socp_with_duals()
+    assert_eq(sol.status, Optimal)
+    assert_true((sol.objective - 1.0).abs() < 1.0e-6)
+    assert_true(m.verify_socp_certificate(sol, z).certified_optimal)
+    let edited = { ..sol, primal: [2.0], objective: 2.0 }
+    let cert = m.verify_socp_certificate(edited, [[2.0 / s, -1.0 / s]])
+    assert_false(cert.certified_optimal)
+  }
+}
+
+///|
+test "all-fixed infeasible cone must stay infeasible after uniform scaling" {
+  for s in [1.0, 1.0e-12] {
+    let m = Model::new(Maximize)
+    let x = m.add_continuous_var("x", lb=2.0, ub=2.0, obj=1.0)
+    m.add_soc_constraint("cap", [LinearExpr::from_var(x, coeff=s)], LinearExpr::zero().add_const(s))
+    let (sol, z) = m.solve_socp_with_duals()
+    assert_eq(sol.status, Infeasible)
+    assert_false(m.verify_socp_certificate(sol, z).certified_optimal)
+  }
+}
+
+///|
+test "checked QCP export may reject an ellipse or preserve its feasible set" {
+  for epsilon in [1.0e-7, 1.0e-12] {
+    let m = Model::new(Minimize)
+    let x = m.add_continuous_var("x")
+    let y = m.add_continuous_var("y")
+    m.add_soc_constraint("ellipse", [LinearExpr::from_var(x).add_term(y, -1.0), LinearExpr::from_var(y, coeff=epsilon)], LinearExpr::zero().add_const(1.0))
+    let v = 2.0 / epsilon
+    let p = { ..Solution::empty(Optimal, 0, 0), primal: [v, v] }
+    assert_false(m.verify_solution(p))
+    match m.to_lp_string_checked() {
+      Err(_) => ()
+      Ok(lp) => assert_false(parse_lp(lp).verify_solution(p))
+    }
+  }
+}

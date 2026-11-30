@@ -119,6 +119,31 @@ fn expand_linear_expr_dense(
 }
 
 ///|
+/// Run the reader's pivoted factorization on the same Hessian it will see.
+/// Eliminate its pivot columns from the original affine rows as well: a
+/// remaining component is a direction the quadratic round trip would lose,
+/// even when forming A^T A already rounded the small eigenvalue to zero.
+fn qcp_preserves_directions(gram : Array[Array[Double]], directions : Array[Array[Double]]) -> Bool {
+  let pivots : Array[Int32] = []
+  let hessian = gram.map(row => row.map(v => 2.0 * v))
+  guard psd_factor_rows(hessian, gram.length(), pivots~) is Some(factors) else { return false }
+  let reduced = Array::make(gram.length(), false)
+  for i = 0; i < pivots.length(); i = i + 1 {
+    let p = pivots[i]
+    let row = factors[i]
+    reduced[p] = true
+    for source in directions {
+      let v = source[p]
+      for j = 0; j < source.length(); j = j + 1 {
+        if !reduced[j] { source[j] = source[j] - v * (row[j] / row[p]) }
+      }
+      source[p] = 0.0
+    }
+  }
+  !directions.any(row => row.any(v => v != 0.0))
+}
+
+///|
 /// Attempt to losslessly convert a Second-Order Cone constraint back into a
 /// convex CPLEX `.lp` QCP inequality `lin(x) + x^T Q x <= rhs`.
 /// Succeeds for:
@@ -131,12 +156,13 @@ fn expand_linear_expr_dense(
 fn try_extract_qcp_from_soc(
   model : Model,
   sc : SocConstraint,
-) -> (Array[Term], Array[Array[Double]], Double)? {
+) -> (Array[Term], Array[Array[Double]], Double, Array[Array[Double]])? {
   let n = model.vars.length()
   let q_mat : Array[Array[Double]] = []
   for _i = 0; _i < n; _i = _i + 1 {
     q_mat.push(Array::make(n, 0.0))
   }
+  let directions : Array[Array[Double]] = []
   let lin = Array::make(n, 0.0)
   let (rc, rd) = expand_linear_expr_dense(sc.rhs_expr, n)
 
@@ -148,7 +174,7 @@ fn try_extract_qcp_from_soc(
         terms.push({ var_id: { index: j, }, coeff: -rc[j], })
       }
     }
-    return Some((terms, q_mat, rd))
+    return Some((terms, q_mat, rd, directions))
   }
 
   // Case B: Canonical `add_quad_constraint` form:
@@ -174,6 +200,7 @@ fn try_extract_qcp_from_soc(
       }
       for k = 0; k < num_norm - 1; k = k + 1 {
         let (ac, ad) = expand_linear_expr_dense(sc.norm_exprs[k], n)
+        directions.push(ac)
         rhs_out = rhs_out - 0.5 * ad * ad
         for i = 0; i < n; i = i + 1 {
           if ac[i] == 0.0 {
@@ -193,7 +220,7 @@ fn try_extract_qcp_from_soc(
           terms.push({ var_id: { index: j, }, coeff: lin[j], })
         }
       }
-      return Some((terms, q_mat, rhs_out))
+      return Some((terms, q_mat, rhs_out, directions))
     }
   }
 
@@ -212,6 +239,7 @@ fn try_extract_qcp_from_soc(
     let mut rhs_out = rd * rd
     for k = 0; k < num_norm; k = k + 1 {
       let (ac, ad) = expand_linear_expr_dense(sc.norm_exprs[k], n)
+      directions.push(ac)
       rhs_out = rhs_out - ad * ad
       for i = 0; i < n; i = i + 1 {
         if ac[i] == 0.0 {
@@ -231,7 +259,7 @@ fn try_extract_qcp_from_soc(
         terms.push({ var_id: { index: j, }, coeff: lin[j], })
       }
     }
-    return Some((terms, q_mat, rhs_out))
+    return Some((terms, q_mat, rhs_out, directions))
   }
 
   None
@@ -307,18 +335,10 @@ pub fn Model::to_lp_string_checked(self : Model) -> Result[String, String] {
           qname +
           "' to CPLEX .lp format (only linear, quadratic objective, convex QCP, and constant-RHS norm constraints are supported)",
         )
-      Some((lterms, q_mat, q_rhs)) => {
-        // The QCP reader uses a pivot tolerance when lifting a PSD matrix.
-        // Reject tiny diagonal directions that could disappear on re-import.
-        let mut largest = 0.0
-        for i = 0; i < q_mat.length(); i = i + 1 {
-          if q_mat[i][i] > largest { largest = q_mat[i][i] }
-        }
-        for i = 0; i < q_mat.length(); i = i + 1 {
-          let d = q_mat[i][i]
-          if d > 0.0 && d <= 1.0e-13 * (1.0 + largest) {
-            return Err("QCP coefficient below supported round-trip precision in " + qname)
-          }
+      Some((lterms, q_mat, q_rhs, directions)) => {
+        if !is_finite_double(q_rhs) || lterms.any(t => !is_finite_double(t.coeff)) ||
+          !qcp_preserves_directions(q_mat, directions) {
+          return Err("QCP exceeds supported round-trip precision in " + qname)
         }
         let qstr = format_quad_matrix(self, q_mat)
         buf.write_string("  ")
