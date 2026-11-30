@@ -36,4 +36,4 @@
 - SciPy（`scipy.optimize.minimize`）：在 `verify/` 目录中用于对 13 组新增 QP / MIQP / SOCP / MISOCP 算例执行独立数值交叉验证。
 
 ## 8. GitHub 仓库链接
-https://github.com/spring1219/moonlp （`v1.1.0`，全工作区 **95 项测试**（含 92 项核心测试 + 3 项 `Freon793/moonopt@0.6.0` 实时互通扩展测试）、**18 项性能基准**与 **13 组 Python/SciPy 交叉验证算例**均在 GitHub Actions `wasm-gc` / `js` / `native` 及 `verify-scipy` 四项 CI 全绿通过，对比文档见 `docs/comparison_with_moonopt.md`）
+[项目仓库](https://github.com/spring1219/moonlp)。本地 JS、Wasm-GC、Native 各通过严格检查、95 项测试、示例、moonopt 互通和 18 项性能基准。两份 SciPy 脚本分别通过 7 项和 6 项与记录值的比对。 五份外部数据的来源、许可核查结果与接口变更见[逐项核查表](../THIRD_PARTY_DATA.md)。

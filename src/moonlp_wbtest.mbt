@@ -1093,27 +1093,114 @@ test "32. 4-period capacitated lot-sizing MILP (setup binary + continuous flow)"
 }
 
 ///|
-test "33. authentic Netlib AFIRO benchmark (28 rows, 32 cols, opt = -464.75314286)" {
-  let m = parse_mps(netlib_afiro_mps())
-  assert_eq(m.num_vars(), 32)
-  assert_eq(m.num_constraints(), 27)
+fn delivery_mps() -> String {
+  let data =
+  #|NAME DELIVERY
+  #|ROWS
+  #| N COST
+  #| G LOAD
+  #|COLUMNS
+  #| BIKE COST 2 LOAD 1
+  #| VAN COST 5 LOAD 1
+  #|RHS
+  #| NEED LOAD 9
+  #|BOUNDS
+  #| UP LIMIT BIKE 6
+  #|ENDATA
+  data
+}
+
+///|
+fn capacity_mps() -> String {
+  let data =
+  #|NAME CAPACITY
+  #|ROWS
+  #| N COST
+  #| L PACK
+  #| G SHIP
+  #|COLUMNS
+  #| START 'MARKER' 'INTORG'
+  #| CREW COST 3 PACK 2
+  #| END 'MARKER' 'INTEND'
+  #| FREIGHT COST -1 SHIP 1
+  #|RHS
+  #| WEEK PACK 10 SHIP 1
+  #|RANGES
+  #| BAND PACK 5 SHIP 3
+  #|ENDATA
+  data
+}
+
+///|
+fn shift_mps() -> String {
+  let data =
+  #|NAME SHIFT
+  #|ROWS
+  #| N COST
+  #| G COVER
+  #|COLUMNS
+  #| START 'MARKER' 'INTORG'
+  #| SHORT COST 3 COVER 2
+  #| LONG COST 5 COVER 3
+  #| END 'MARKER' 'INTEND'
+  #|RHS
+  #| MON COVER 7
+  #|BOUNDS
+  #| UP LIMIT SHORT 4
+  #| UP LIMIT LONG 4
+  #|ENDATA
+  data
+}
+
+///|
+/// At the witness x[i]=1, y[i]=loads[i] every row binds.
+/// Adding unscaled rows yields exactly the objective as an upper bound.
+fn sparse_workload() -> Model {
+  let m = Model::new(Maximize)
+  let xs = []
+  let ys = []
+  let loads = []
+  let mut seed = 73
+  for i = 0; i < 48; i = i + 1 {
+    seed = (37 * seed + 17) % 997
+    loads.push(1 + seed % 7)
+    xs.push(m.add_continuous_var("solo" + i.to_string(), obj=1.0))
+    ys.push(m.add_continuous_var("shared" + i.to_string(), obj=3.0))
+  }
+  for i = 0; i < 48; i = i + 1 {
+    let prev = (i + 47) % 48
+    let scale = if i % 2 == 0 { 0.125 } else { 32.0 }
+    m.add_constraint("station" + i.to_string(), [
+      { var_id: xs[i], coeff: scale },
+      { var_id: ys[i], coeff: 2.0 * scale },
+      { var_id: ys[prev], coeff: scale },
+    ], Le, scale * (1 + 2 * loads[i] + loads[prev]).to_double())
+  }
+  m
+}
+
+///|
+test "33. workshop MPS LP with primal and dual certificate" {
+  let m = parse_mps(workshop_mps())
+  assert_eq(m.num_vars(), 2)
+  assert_eq(m.num_constraints(), 2)
   let sol = m.solve()
   assert_eq(sol.status, Optimal)
   assert_true(m.verify_solution(sol, tol=1.0e-5))
-  assert_approx(sol.objective, -464.75314285714285, 1.0e-5)
+  assert_approx(sol.objective, -20.0, 1.0e-5)
   let cert = m.certify_lp_solution(sol, tol=1.0e-5)
   assert_true(cert.certified_optimal)
 }
 
 ///|
-test "34. authentic HiGHS AVGAS benchmark (11 rows, 8 cols, opt = -7.75)" {
-  let m = parse_mps(highs_avgas_mps())
-  assert_eq(m.num_vars(), 8)
-  assert_eq(m.num_constraints(), 10)
+test "34. bounded delivery MPS LP" {
+  let m = parse_mps(delivery_mps())
+  assert_eq(m.num_vars(), 2)
+  assert_eq(m.num_constraints(), 1)
   let sol = m.solve()
   assert_eq(sol.status, Optimal)
   assert_true(m.verify_solution(sol, tol=1.0e-5))
-  assert_approx(sol.objective, -7.75, 1.0e-6)
+  assert_approx(sol.objective, 27.0, 1.0e-6)
 }
 
 ///|
@@ -1151,14 +1238,14 @@ test "36. 5-City Traveling Salesman Problem (TSP-MTZ MILP, opt = 80) via Warm-St
 }
 
 ///|
-test "37. authentic Netlib ADLITTLE benchmark (56 rows, 97 cols, 480 nonzeros)" {
-  let m = parse_mps(netlib_adlittle_mps())
-  assert_eq(m.num_vars(), 97)
-  assert_eq(m.num_constraints(), 56)
+test "37. seeded sparse workload MPS round trip and LP certificate" {
+  let m = parse_mps(sparse_workload().to_mps_string())
+  assert_eq(m.num_vars(), 96)
+  assert_eq(m.num_constraints(), 48)
   let sol = m.solve()
   assert_eq(sol.status, Optimal)
   assert_true(m.verify_solution(sol, tol=1.0e-4))
-  assert_approx(sol.objective, 225494.96316238, 1.0e-2)
+  assert_approx(sol.objective, 642.0, 1.0e-5)
   let cert = m.certify_lp_solution(sol, tol=1.0e-3)
   assert_true(cert.certified_optimal)
 }
@@ -1190,46 +1277,50 @@ test "38. Ruiz L-infinity equilibration scaling slashes dynamic range & preserve
   let cert = m.certify_lp_solution(sol_s, tol=1.0e-5)
   assert_true(cert.certified_optimal)
 
-  // Also test Ruiz scaling on real Netlib ADLITTLE (56x97)
-  let ad = parse_mps(netlib_adlittle_mps())
+  // Also test Ruiz scaling on the seeded workload with alternating row scales
+  let ad = parse_mps(sparse_workload().to_mps_string())
   let (ad_sol, ad_rep) = ad.solve_scaled(passes=5)
   assert_eq(ad_sol.status, Optimal)
   assert_true(ad_rep.scaled_ratio < ad_rep.original_ratio)
-  assert_approx(ad_sol.objective, 225494.96316238, 1.0e-2)
+  assert_approx(ad_sol.objective, 642.0, 1.0e-5)
 }
 
 ///|
-test "39. authentic HiGHS SMALL_MIP with MPS RANGES section (opt = 61.5/19)" {
-  let m = parse_mps(highs_small_mip_mps())
-  // 5 base rows + 2 ranged companion rows = 7 constraints
-  assert_eq(m.num_vars(), 8)
-  assert_eq(m.num_constraints(), 7)
+test "39. ranged capacity rows impose both companion bounds" {
+  let m = parse_mps(capacity_mps())
+  assert_eq(m.num_vars(), 2)
+  assert_eq(m.num_constraints(), 4)
   let (sol, _) = solve_milp_branch_and_cut(m)
   assert_eq(sol.status, Optimal)
-  assert_true(m.verify_solution(sol, tol=1.0e-5))
-  assert_approx(sol.objective, 61.5 / 19.0, 1.0e-5)
+  assert_true(m.verify_solution(sol))
+  // 5 <= 2*crew <= 10 and 1 <= freight <= 4.
+  assert_approx(sol.primal[0], 3.0, 1.0e-6)
+  assert_approx(sol.primal[1], 4.0, 1.0e-6)
+  assert_approx(sol.objective, 5.0, 1.0e-6)
 }
 
 ///|
-test "40. authentic MIPLIB 3.0 FLUGPL airline scheduling (LP = 1167185.73 + Branch-and-Cut)" {
-  let m = parse_mps(miplib_flugpl_mps())
-  assert_eq(m.num_vars(), 18)
-  assert_eq(m.num_constraints(), 18)
-  let lp_sol = solve_lp(m)
-  assert_eq(lp_sol.status, Optimal)
-  assert_approx(lp_sol.objective, 1167185.73, 0.05)
-
-  // Unified Branch-and-Cut (GMI cuts + Hybrid DFS-Plunge + Dual Warm-Start + Rounding Heuristic)
-  let cfg : SolverConfig = { ..SolverConfig::default(), max_nodes: 400, }
-  let (mip_sol, stats) = solve_milp_branch_and_cut(m, max_root_cuts=6, config=cfg)
-  assert_true(stats.cuts_added > 0)
-  // Root GMI cuts must strictly tighten LP bound above 1167185.73
-  assert_true(stats.post_cut_lp_obj > stats.root_lp_obj + 1.0)
-  if mip_sol.status == Optimal || mip_sol.status == NodeLimit {
-    if mip_sol.primal.length() == 18 {
-      assert_true(mip_sol.objective >= 1201500.0 - 1.0)
+test "40. shift coverage LP bound, root cuts and integer enumeration" {
+  let m = parse_mps(shift_mps())
+  assert_eq(m.num_vars(), 2)
+  assert_eq(m.num_constraints(), 1)
+  let lp = solve_lp(m)
+  assert_eq(lp.status, Optimal)
+  assert_approx(lp.objective, 10.5, 1.0e-6)
+  let mut best = 100
+  for a = 0; a <= 4; a = a + 1 {
+    for b = 0; b <= 4; b = b + 1 {
+      if 2*a + 3*b >= 7 && 3*a + 5*b < best {
+        best = 3*a + 5*b
+      }
     }
   }
+  let (sol, stats) = solve_milp_branch_and_cut(m, max_root_cuts=6)
+  assert_true(stats.cuts_added > 0)
+  assert_true(stats.post_cut_lp_obj > stats.root_lp_obj + 1.0e-6)
+  assert_eq(sol.status, Optimal)
+  assert_true(m.verify_solution(sol))
+  assert_approx(sol.objective, best.to_double(), 1.0e-6)
 }
 
 ///|

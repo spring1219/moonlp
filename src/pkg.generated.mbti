@@ -36,16 +36,6 @@ pub fn build_unit_commitment_miqp(demand? : Double, reserve? : Double) -> Model
 
 pub fn build_vol_capped_cardinality_misocp(max_assets? : Int32, vol_cap? : Double, min_weight? : Double, max_weight? : Double) -> Model
 
-pub fn highs_avgas_mps() -> String
-
-pub fn highs_small_mip_mps() -> String
-
-pub fn miplib_flugpl_mps() -> String
-
-pub fn netlib_adlittle_mps() -> String
-
-pub fn netlib_afiro_mps() -> String
-
 pub fn parse_lp(String) -> Model raise ParseError
 
 pub fn parse_mps(String, sense? : Sense) -> Model raise ParseError
@@ -69,6 +59,8 @@ pub fn solve_misocp(Model, config? : SolverConfig) -> Solution
 pub fn solve_qp(Model, config? : SolverConfig) -> Solution
 
 pub fn solve_socp(Model, config? : SolverConfig) -> Solution
+
+pub fn workshop_mps() -> String
 
 // Errors
 #derive(Eq, @debug.Debug)

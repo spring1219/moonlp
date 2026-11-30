@@ -52,7 +52,7 @@
 
 ### 6. 客观工程验收与一键复现
 
-- **自动化测试与基准**：全工作区 **95 项测试**（92 项核心测试 + 3 项 `Freon793/moonopt@0.6.0` 实跑互通测试）与 **18 项 `moon bench --release` 基准**在 `wasm-gc` / `js` / `native` 三后端 `--deny-warn` CI 全绿通过。
+- 本地 JS、Wasm-GC、Native 各通过严格检查、95 项测试、示例、moonopt 互通和 18 项性能基准。两份 SciPy 脚本分别通过 7 项和 6 项与记录值的比对。 五份外部基准已移除，详见[第三方数据核查表](THIRD_PARTY_DATA.md)。
 - **独立 Python / SciPy 数值对拍 CI**：仓库提供 `verify/verify_qp_miqp.py` 与 `verify/verify_socp_misocp.py`（使用带解析雅可比的 SciPy SLSQP + 精确组合穷举，与记录的 MoonBit 求解结果交叉核验），已集成至 `.github/workflows/ci.yml` 的 `verify-scipy` 任务持续验收。
 - **一键复现命令**：
   ```bash

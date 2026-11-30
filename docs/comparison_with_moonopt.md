@@ -48,23 +48,23 @@
 
 ### A. 二阶锥规划（SOCP / QCQP）与混合整数二阶锥规划（MISOCP）—— 全生态 0 覆盖
 
-| # | 具体模型 | 锥/离散结构特征 | `moonlp` 实测最优结果 | 独立证明 / SciPy+穷举误差 | `wasm-gc` 耗时 |
-| :---: | :--- | :--- | :--- | :---: | ---: |
-| **1** | **波动率硬上限基数约束投资组合（MISOCP / MIQCQP）** (`build_vol_capped_cardinality_misocp`, 6 选 $\le 3$ 资产, $\sigma \le 10.5\%$) | **非线性波动率锥约束** $\|\Sigma^{1/2}w\|_2 \le 0.105$ + 6 二值选股变量 + 半连续持仓 | 最大收益 **`8.11046%`**（11 节点，`mip_gap=7.83e-10`；精选 **US_Eq 43.21% / Corp_Bond 46.79% / Gold 10.00%**） | vs 41 子集穷举精确最优 **`7.14e-11`** | **`15.03 ms`** |
-| **2** | **2D 圆推力矢量火箭制导与开关控制（SOCP & MISOCP）** (`build_isotropic_thrust_mpc_socp` / `build_switched_isotropic_mpc_misocp`) | 二次 LQR 目标（自动 epigraph 提升）+ **精确圆推力锥** $\sqrt{u_{x,t}^2+u_{y,t}^2}\le u_{\max} z_t$ + $\le 2$ 次点火 | 4 步连续 SOCP 代价 **`69.742457`**；限 2 次点火 MISOCP 代价 **`75.203126`**（点火序列 `[1,1,0,0]`） | vs SciPy+全序列穷举 **`3.29e-8` / `9.10e-7`** | **`40.19 ms`** |
-| **3** | **椭球不确定集鲁棒投资组合（Robust SOCP）** (`build_robust_portfolio_socp`, $\kappa=1.5$) | 精确最大化置信椭球最坏情形收益 $\max \mu^T w - \kappa \|\Sigma^{1/2} w\|_2$ | 最坏情形收益 **`-0.02622928`**（风险 `5.350%`） | Conic KKT=`true`；vs SciPy **`1.16e-12`** | **`165.27 µs`** |
-| **4** | **95% 高斯机会约束生产规划（Chance-Constrained SOCP）** (`build_chance_constrained_socp`) | 概率约束 $\Pr(\tilde{a}^T x \le 100)\ge 95\%$ 精确等价二阶锥 | 安全最大利润 **`2046.9777`**，$x=(11.495, 9.475, 19.030)$ | Conic KKT=`true`；vs SciPy **`7.93e-8`** | **`62.31 µs`** |
-| **5** | **最小包围圆 / 5G 基站最小覆盖半径（SOCP）** (`build_smallest_enclosing_disk_socp`) | 6 个 Lorentz 锥 $\|x - p_i\|_2 \le r$ | 最小半径 **`2.32142858`**，圆心 `(2.000, 1.1786)` | Conic KKT=`true` (gap `1.52e-8`)；vs 解析解 **`7.21e-9`** | **`2.00 ms`** |
+| # | 具体模型 | 锥/离散结构特征 | `moonlp` 实测最优结果 | 独立证明 / SciPy+穷举误差 |
+| :---: | :--- | :--- | :--- | :---: |
+| **1** | **波动率硬上限基数约束投资组合（MISOCP / MIQCQP）** (`build_vol_capped_cardinality_misocp`, 6 选 $\le 3$ 资产, $\sigma \le 10.5\%$) | **非线性波动率锥约束** $\|\Sigma^{1/2}w\|_2 \le 0.105$ + 6 二值选股变量 + 半连续持仓 | 最大收益 **`8.11046%`**（11 节点，`mip_gap=7.83e-10`；精选 **US_Eq 43.21% / Corp_Bond 46.79% / Gold 10.00%**） | vs 41 子集穷举精确最优 **`7.14e-11`** |
+| **2** | **2D 圆推力矢量火箭制导与开关控制（SOCP & MISOCP）** (`build_isotropic_thrust_mpc_socp` / `build_switched_isotropic_mpc_misocp`) | 二次 LQR 目标（自动 epigraph 提升）+ **精确圆推力锥** $\sqrt{u_{x,t}^2+u_{y,t}^2}\le u_{\max} z_t$ + $\le 2$ 次点火 | 4 步连续 SOCP 代价 **`69.742457`**；限 2 次点火 MISOCP 代价 **`75.203126`**（点火序列 `[1,1,0,0]`） | vs SciPy+全序列穷举 **`3.29e-8` / `9.10e-7`** |
+| **3** | **椭球不确定集鲁棒投资组合（Robust SOCP）** (`build_robust_portfolio_socp`, $\kappa=1.5$) | 精确最大化置信椭球最坏情形收益 $\max \mu^T w - \kappa \|\Sigma^{1/2} w\|_2$ | 最坏情形收益 **`-0.02622928`**（风险 `5.350%`） | Conic KKT=`true`；vs SciPy **`1.16e-12`** |
+| **4** | **95% 高斯机会约束生产规划（Chance-Constrained SOCP）** (`build_chance_constrained_socp`) | 概率约束 $\Pr(\tilde{a}^T x \le 100)\ge 95\%$ 精确等价二阶锥 | 安全最大利润 **`2046.9777`**，$x=(11.495, 9.475, 19.030)$ | Conic KKT=`true`；vs SciPy **`7.93e-8`** |
+| **5** | **最小包围圆 / 5G 基站最小覆盖半径（SOCP）** (`build_smallest_enclosing_disk_socp`) | 6 个 Lorentz 锥 $\|x - p_i\|_2 \le r$ | 最小半径 **`2.32142858`**，圆心 `(2.000, 1.1786)` | Conic KKT=`true` (gap `1.52e-8`)；vs 解析解 **`7.21e-9`** |
 
 ### B. 混合整数二次规划（MIQP）—— `moonopt` 与 `moonqp` 均无法求解
 
-| # | 具体 MIQP 模型 | `moonlp` 全局最优结果 | 穷举+SciPy 误差 | `wasm-gc` 耗时 |
-| :---: | :--- | :--- | :---: | ---: |
-| **6** | **电力系统机组组合与二次经济调度（UC-MIQP）**（5 机组启停 + 140 MW + 20 MW 备用） | 总成本 **`3308.30`**（`Coal 80MW + CCGT 55MW + Peaker2 5MW`） | **`1.55e-11`** | **`1.78 ms`** |
-| **7** | **基数约束 Markowitz 资产配置（MIQP）**（6 选 $\le 3$ 资产 + 最小持仓 10%） | 最小方差 **`0.00520192`**（`US_Eq 41% / Corp_Bond 49% / Gold 10%`） | **`4.37e-14`** | **`5.17 ms`** |
-| **8** | **$L_0$ 基数约束稀疏岭回归（MIQP）**（5 选 $\le 2$ 特征） | 损失 **`0.23809507`**，精准恢复真实支撑集 **`{f0, f3}`** | **`1.59e-13`** | **`2.11 ms`** |
-| **9** | **推力最小冲量死区混杂 MPC（MIQP-MPC）**（$u_t \in \{0\}\cup[0.3,1.0]$，$\le 3$ 次点火） | 代价 **`41.228125`**，开关 **`[1.0, 1.0, OFF, OFF, OFF]`** | **`1.46e-11`** | **`619.16 µs`** |
-| **10** | **Markowitz 有效前沿 QP / 8 步饱和 MPC QP / 秩 2 SVM 对偶 QP + `.qps`/`.lp` 往返** | Wolfe KKT 强对偶认证全通过，误差 $\le 1.44\times 10^{-11}$ | **`5.76e-13..1.44e-11`** | **`59.9 µs..996 µs`** |
+| # | 具体 MIQP 模型 | `moonlp` 全局最优结果 | 穷举+SciPy 误差 |
+| :---: | :--- | :--- | :---: |
+| **6** | **电力系统机组组合与二次经济调度（UC-MIQP）**（5 机组启停 + 140 MW + 20 MW 备用） | 总成本 **`3308.30`**（`Coal 80MW + CCGT 55MW + Peaker2 5MW`） | **`1.55e-11`** |
+| **7** | **基数约束 Markowitz 资产配置（MIQP）**（6 选 $\le 3$ 资产 + 最小持仓 10%） | 最小方差 **`0.00520192`**（`US_Eq 41% / Corp_Bond 49% / Gold 10%`） | **`4.37e-14`** |
+| **8** | **$L_0$ 基数约束稀疏岭回归（MIQP）**（5 选 $\le 2$ 特征） | 损失 **`0.23809507`**，精准恢复真实支撑集 **`{f0, f3}`** | **`1.59e-13`** |
+| **9** | **推力最小冲量死区混杂 MPC（MIQP-MPC）**（$u_t \in \{0\}\cup[0.3,1.0]$，$\le 3$ 次点火） | 代价 **`41.228125`**，开关 **`[1.0, 1.0, OFF, OFF, OFF]`** | **`1.46e-11`** |
+| **10** | **Markowitz 有效前沿 QP / 8 步饱和 MPC QP / 秩 2 SVM 对偶 QP + `.qps`/`.lp` 往返** | Wolfe KKT 强对偶认证全通过，误差 $\le 1.44\times 10^{-11}$ | **`5.76e-13..1.44e-11`** |
 
 ---
 
@@ -80,4 +80,4 @@
 >    - **风险与离散联合案例 — 波动率硬上限基数约束投资组合（MISOCP）**：`moonopt` 线性基线收益 `10.50%` 但波动率高达 `18.4%`；经 `from_moonopt()` 原地施加 $\|\Sigma^{1/2}w\|_2 \le 10.5\%$ 锥约束与限选 3 只资产约束求得全局最大收益 **`8.11046%`**（`US_Eq 43.21% / Corp_Bond 46.79% / Gold 10.00%`，11 节点，`mip_gap=0`，与 41 子集穷举误差 `7.14e-11`）；
 >    - **代码复用与成本核算案例 — 电力机组组合（MILP → MIQP）**：经 `from_moonopt()` 保留全部机组变量与约束并原地追加二次热耗曲线 $a_g p_g^2$，在同样选中 `80 / 55 / 5 MW` 机组组合下，精确核算真实二次总成本 **`3308.30`**（补全线性化 MILP `3220.00` 忽略的 `+88.30` 二次热耗，`mip_gap=0`，误差 `1.55e-11`）；
 >    - **其余工业模型**：2D 圆推力矢量火箭制导 SOCP（`69.7425`，Wolfe-Conic KKT `gap=2.02e-6`）与 2 次点火 MISOCP（`75.2031`）、椭球鲁棒投资组合 SOCP（`-0.026229`）、最小包围圆 5G 基站覆盖 SOCP（`2.321429`）、$L_0$ 稀疏岭回归 MIQP（精准恢复 `{f0, f3}`）与推力死区混杂 MPC MIQP（`41.2281`）。
-> 3. **工程验收**：全部 **95 项工作区测试**（92 项核心 + 3 项 `Freon793/moonopt@0.6.0` 真实互通扩展测试）、**18 项 `moon bench --release` 基准**以及 **Python SciPy 对拍脚本**（`verify/verify_qp_miqp.py`、`verify/verify_socp_misocp.py`，将独立 SciPy/穷举解与记录的 MoonBit 结果交叉验证）均在 GitHub Actions `wasm-gc` / `js` / `native` + `verify-scipy` CI 全绿通过。
+> 3. **工程验收**。本地 JS、Wasm-GC、Native 各通过严格检查、95 项测试、示例、moonopt 互通和 18 项性能基准。两份 SciPy 脚本分别通过 7 项和 6 项与记录值的比对。 详见[数据核查表](../THIRD_PARTY_DATA.md)。

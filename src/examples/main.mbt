@@ -167,9 +167,9 @@ fn main {
     "    SVM Dual Obj = \{svm_sol.objective} | IPM iters=\{svm_sol.iterations} | Wolfe KKT=\{svm_cert.certified_optimal}\n",
   )
 
-  // [10] Compatibility Baseline: Authentic Netlib AFIRO LP & 5-City TSP-MTZ MILP
-  let afiro_res = try {
-    let am = @moonlp.parse_mps(@moonlp.netlib_afiro_mps())
+  // [10] Compatibility Baseline: Workshop LP & 5-City TSP-MTZ MILP
+  let workshop_result = try {
+    let am = @moonlp.parse_mps(@moonlp.workshop_mps())
     let asol = am.solve()
     let acert = am.certify_lp_solution(asol, tol=1.0e-5)
     "Optimum = \{asol.objective} | KKT=\{acert.certified_optimal}"
@@ -178,7 +178,7 @@ fn main {
   }
   let tsp_warm = @moonlp.solve_milp_warm(@moonlp.build_tsp5_mtz_model())
   println("[10] Compatibility Baseline (LP/MILP; for large sparse LP/MILP see interop_moonopt/)")
-  println("     Netlib AFIRO LP: \{afiro_res}")
+  println("     Workshop LP: \{workshop_result}")
   println(
     "     5-City TSP-MTZ MILP: Optimum Tour = \{tsp_warm.objective} (Dual Warm-Start pivots=\{tsp_warm.iterations})",
   )

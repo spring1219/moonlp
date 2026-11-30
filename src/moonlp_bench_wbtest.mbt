@@ -1,23 +1,23 @@
 ///|
 /// Official MoonBit `moon bench --release` performance benchmark suite.
-/// Measures authentic Netlib/HiGHS LP instances and Cold-Start vs Dual Simplex Warm-Start MILP.
+/// Measures project-designed LP instances and Cold-Start vs Dual Simplex Warm-Start MILP.
 
 ///|
-test "bench netlib afiro LP (28x32)" (b : @bench.T) {
+test "bench workshop LP" (b : @bench.T) {
   let m = try {
-    parse_mps(netlib_afiro_mps())
+    parse_mps(workshop_mps())
   } catch {
-    _ => abort("afiro parse failed")
+    _ => abort("workshop parse failed")
   }
   b.bench(fn() { b.keep(m.solve().objective) })
 }
 
 ///|
-test "bench highs avgas LP (11x8)" (b : @bench.T) {
+test "bench bounded delivery LP" (b : @bench.T) {
   let m = try {
-    parse_mps(highs_avgas_mps())
+    parse_mps(delivery_mps())
   } catch {
-    _ => abort("avgas parse failed")
+    _ => abort("delivery parse failed")
   }
   b.bench(fn() { b.keep(m.solve().objective) })
 }
@@ -47,11 +47,11 @@ test "bench 5-city TSP-MTZ MILP: cold vs warm dual simplex B&B" (b : @bench.T) {
 }
 
 ///|
-test "bench netlib adlittle LP (56x97, 480 nonzeros)" (b : @bench.T) {
+test "bench seeded sparse workload LP (48x96)" (b : @bench.T) {
   let m = try {
-    parse_mps(netlib_adlittle_mps())
+    parse_mps(sparse_workload().to_mps_string())
   } catch {
-    _ => abort("adlittle parse failed")
+    _ => abort("workload parse failed")
   }
   b.bench(fn() { b.keep(m.solve().objective) })
 }
