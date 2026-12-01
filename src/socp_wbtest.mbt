@@ -661,3 +661,45 @@ test "active singleton SOCP rows retain original multipliers after bound presolv
   assert_approx(solution.primal[0], 1.0, 1.0e-6)
   assert_true(overlapping.verify_socp_certificate(solution, cones).certified_optimal)
 }
+
+///|
+test "eliminated SOCP equalities recover multipliers in reverse order" {
+  for scale in [1.0e-9, 1.0, 1.0e9] {
+    for keep_active in [false, true] {
+      let model = Model::new(Maximize)
+      let x = model.add_continuous_var("x", ub=3.0, obj=1.0)
+      let y = model.add_continuous_var("y", ub=3.0, obj=2.0)
+      if keep_active { let _ = model.add_continuous_var("z", ub=2.0, obj=1.0) }
+      model.add_constraint("first", [{ var_id: x, coeff: scale }], Eq, scale)
+      model.add_constraint(
+        "second",
+        [{ var_id: x, coeff: scale }, { var_id: y, coeff: scale }],
+        Eq,
+        2.0 * scale,
+      )
+      model.add_soc_constraint("inactive", [LinearExpr::from_var(x)], LinearExpr::zero().add_const(3.0))
+      let (solution, cones) = model.solve_socp_with_duals()
+      assert_eq(solution.status, Optimal)
+      assert_approx(solution.primal[0], 1.0, 1.0e-6)
+      assert_approx(solution.primal[1], 1.0, 1.0e-6)
+      assert_approx(solution.dual[0] * scale, -1.0, 1.0e-6)
+      assert_approx(solution.dual[1] * scale, 2.0, 1.0e-6)
+      assert_true(model.verify_socp_certificate(solution, cones).certified_optimal)
+    }
+  }
+
+  let coupled = Model::new(Maximize)
+  let x = coupled.add_continuous_var("x", ub=3.0)
+  let y = coupled.add_continuous_var("y", ub=3.0, obj=1.0)
+  coupled.add_constraint("fixed", [{ var_id: x, coeff: 1.0 }], Eq, 1.0)
+  coupled.add_soc_constraint(
+    "active",
+    [LinearExpr::from_var(x).add_term(y, 1.0)],
+    LinearExpr::zero().add_const(2.0),
+  )
+  let (solution, cones) = coupled.solve_socp_with_duals()
+  assert_eq(solution.status, Optimal)
+  assert_approx(solution.objective, 1.0, 1.0e-6)
+  assert_approx(solution.dual[0], -1.0, 1.0e-6)
+  assert_true(coupled.verify_socp_certificate(solution, cones).certified_optimal)
+}

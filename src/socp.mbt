@@ -369,6 +369,59 @@ fn normalized_socp_row(row : Constraint, num_vars : Int32) -> (Constraint, Doubl
 }
 
 ///|
+/// Equality elimination replaces a variable's stationarity equation with its
+/// fixed value. Recover the equality multipliers in reverse elimination order
+/// because each eliminated row may depend on variables fixed earlier.
+fn recover_fixed_socp_equalities(
+  model : Model,
+  sol : Solution,
+  soc_duals : Array[Array[Double]],
+  fixes : Array[(Int32, Int32, Double)],
+) -> Bool {
+  if fixes.length() == 0 { return true }
+  let residual = model.vars.map(v => v.obj)
+  for term in model.quad_terms {
+    let i = term.var1.index
+    let j = term.var2.index
+    residual[i] = residual[i] + term.coeff * sol.primal[j]
+    residual[j] = residual[j] + term.coeff * sol.primal[i]
+  }
+  for i in 0..<model.constraints.length() {
+    for term in model.constraints[i].terms {
+      let j = term.var_id.index
+      residual[j] = residual[j] - term.coeff * sol.dual[i]
+    }
+  }
+  let cone_sign = match model.sense {
+    Minimize => -1.0
+    Maximize => 1.0
+  }
+  for k in 0..<model.soc_constraints.length() {
+    let cone = model.soc_constraints[k]
+    let expressions = [cone.rhs_expr] + cone.norm_exprs
+    for component in 0..<expressions.length() {
+      for term in expressions[component].terms {
+        let j = term.var_id.index
+        residual[j] = residual[j] + cone_sign * term.coeff * soc_duals[k][component]
+      }
+    }
+  }
+  if residual.any(value => !is_finite_double(value)) { return false }
+  for k = fixes.length() - 1; k >= 0; k = k - 1 {
+    let (variable, row, coeff) = fixes[k]
+    let multiplier = residual[variable] / coeff
+    if !is_finite_double(multiplier) { return false }
+    sol.dual[row] = multiplier
+    for term in model.constraints[row].terms {
+      let j = term.var_id.index
+      residual[j] = residual[j] - term.coeff * multiplier
+      if !is_finite_double(residual[j]) { return false }
+    }
+  }
+  true
+}
+
+///|
 /// Core Nesterov-Todd Primal-Dual IPM solver returning both Solution and optional
 /// full conic dual/certificate data.
 fn solve_socp_internal(
@@ -421,6 +474,7 @@ fn solve_socp_normalized(
   let lb_source = Array::make(n_orig, -1)
   let ub_source = Array::make(n_orig, -1)
   let bound_row_coeff = Array::make(m_user, 0.0)
+  let equality_fixes : Array[(Int32, Int32, Double)] = []
   let fixed_val = Array::make(n_orig, 0.0)
   let is_fixed = Array::make(n_orig, false)
 
@@ -514,6 +568,7 @@ fn solve_socp_normalized(
             eff_lb[s_var] >= eff_ub[s_var] - 1.0e-12 {
             is_fixed[s_var] = true
             fixed_val[s_var] = 0.5 * (eff_lb[s_var] + eff_ub[s_var])
+            if eff_rel == Eq { equality_fixes.push((s_var, i, s_coeff)) }
             changed = true
           }
           skip_row[i] = true
@@ -665,6 +720,9 @@ fn solve_socp_normalized(
       let empty_z : Array[Array[Double]] = []
       for k = 0; k < n_soc; k = k + 1 {
         empty_z.push(Array::make(1 + model.soc_constraints[k].norm_exprs.length(), 0.0))
+      }
+      if !recover_fixed_socp_equalities(model, sol, empty_z, equality_fixes) {
+        return (Solution::empty(NumericalError, 0, 1), [])
       }
       return (sol, empty_z)
     } else {
@@ -1573,6 +1631,7 @@ fn solve_socp_normalized(
   } else {
     1.0e-5
   }
+  let primal_ok = model.max_lp_violation(sol) <= check_tol
   if !converged {
     // Check if the final dual iterate forms a valid Conic Farkas infeasibility certificate
     let y_inf_f = vec_inf_norm(y)
@@ -1606,15 +1665,17 @@ fn solve_socp_normalized(
         return (Solution::empty(Infeasible, iters, 1), [])
       }
     }
-    if model.max_lp_violation(sol) <= check_tol {
-      return (sol, soc_duals)
+    if !primal_ok {
+      if iters >= config.max_iters {
+        return (Solution::empty(MaxIterations, iters, 1), [])
+      }
+      return (Solution::empty(NumericalError, iters, 1), [])
     }
-    if iters >= config.max_iters {
-      return (Solution::empty(MaxIterations, iters, 1), [])
-    }
+  }
+  if !primal_ok {
     return (Solution::empty(NumericalError, iters, 1), [])
   }
-  if model.max_lp_violation(sol) > check_tol {
+  if !recover_fixed_socp_equalities(model, sol, soc_duals, equality_fixes) {
     return (Solution::empty(NumericalError, iters, 1), [])
   }
   (sol, soc_duals)
