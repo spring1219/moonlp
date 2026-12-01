@@ -26,17 +26,36 @@ fn run_disk_case() -> Unit {
 }
 
 ///|
+#cfg(target="js")
+fn example_arguments() -> ArrayView[String] {
+  // Node includes both its executable and the script path in process.argv.
+  match @env.args() {
+    [_, _, .. arguments] => arguments
+    _ => []
+  }
+}
+
+///|
+#cfg(not(target="js"))
+fn example_arguments() -> ArrayView[String] {
+  match @env.args() {
+    [_, .. arguments] => arguments
+    [] => []
+  }
+}
+
+///|
 fn main {
-  let args = @env.args()
-  if args.search("--case") is Some(index) {
-    match args[index:] {
-      ["--case", "disk"] => run_disk_case()
-      _ => {
-        println("Usage: examples [--case disk]")
-        @env.exit(2)
-      }
+  match example_arguments() {
+    [] => ()
+    ["--case", "disk"] => {
+      run_disk_case()
+      return
     }
-    return
+    _ => {
+      println("Usage: examples [--case disk]")
+      @env.exit(2)
+    }
   }
 
   println(

@@ -53,18 +53,30 @@ def check_disk_result(result):
     np.testing.assert_allclose((cx, cy, radius), (2, 33 / 28, 65 / 28), atol=tol, rtol=0)
 
 
+def parse_disk_output(output):
+    if len(output.splitlines()) != 1:
+        raise AssertionError("Expected one line of enclosing disk JSON on stdout")
+    return json.loads(output)
+
+
 def verify_smallest_enclosing_disk():
     output = subprocess.check_output(
         ["moon", "run", "src/examples", "--target", "js", "--", "--case", "disk"],
         cwd=Path(__file__).resolve().parents[1],
         text=True,
     )
-    result = json.loads(output)
+    result = parse_disk_output(output)
     check_disk_result(result)
 
+    with np.testing.assert_raises(AssertionError):
+        parse_disk_output(output.rstrip("\r\n") + "\n\n")
     for field in ("cx", "cy", "radius"):
         with np.testing.assert_raises(AssertionError):
             check_disk_result({**result, field: result[field] + 0.1})
+    with np.testing.assert_raises_regex(AssertionError, "misses a point"):
+        check_disk_result({**result, "radius": result["radius"] - 1e-4})
+    with np.testing.assert_raises_regex(AssertionError, "must be nonnegative"):
+        check_disk_result({**result, "radius": -1.0})
     with np.testing.assert_raises(AssertionError):
         check_disk_result({**result, "status": "NumericalError"})
     with np.testing.assert_raises(AssertionError):
