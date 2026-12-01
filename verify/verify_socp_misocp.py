@@ -2,7 +2,7 @@
 Independent mathematical cross-verification for moonlp v1.1.0 SOCP & MISOCP models.
 Uses SciPy SLSQP (with exact analytical Jacobians for portable convergence across SciPy versions)
 + exact combinatorial enumeration over all binary subsets to cross-check recorded objectives.
-The enclosing disk is solved live and checked against independent geometry.
+The enclosing disk and robust portfolio are solved live and checked independently.
 """
 import itertools
 import json
@@ -23,6 +23,8 @@ SIGMA = np.array([
     [0.0020, 0.0050, 0.0015, 0.0010, 0.0030, 0.0225],
 ])
 NAMES = ["US_Eq", "Intl_Eq", "Corp_Bond", "Gov_Bond", "REIT", "Gold"]
+ROBUST_KAPPA = 1.5
+ROBUST_WEIGHT_CAP = 0.5
 
 
 def check(label, got, expected, tol=1e-5):
@@ -32,12 +34,16 @@ def check(label, got, expected, tol=1e-5):
     assert err <= tol, f"Mismatch on {label}: {got} vs {expected}"
 
 
+def is_finite_number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
 def check_disk_result(result):
     if result["status"] != "Optimal":
         raise AssertionError(f"Expected an optimal enclosing disk, got {result['status']}")
 
     cx, cy, radius = (result[key] for key in ("cx", "cy", "radius"))
-    if any(type(value) not in (int, float) or not math.isfinite(value) for value in (cx, cy, radius)):
+    if not all(is_finite_number(value) for value in (cx, cy, radius)):
         raise AssertionError("Enclosing disk coordinates and radius must be finite numbers")
     if radius < 0:
         raise AssertionError("Enclosing disk radius must be nonnegative")
@@ -53,23 +59,30 @@ def check_disk_result(result):
     np.testing.assert_allclose((cx, cy, radius), (2, 33 / 28, 65 / 28), atol=tol, rtol=0)
 
 
-def parse_disk_output(output):
+def parse_case_output(output):
     if len(output.splitlines()) != 1:
-        raise AssertionError("Expected one line of enclosing disk JSON on stdout")
-    return json.loads(output)
+        raise AssertionError("Expected one line of JSON on stdout")
+    result = json.loads(output)
+    if not isinstance(result, dict):
+        raise AssertionError("Expected a JSON object on stdout")
+    return result
 
 
-def verify_smallest_enclosing_disk():
+def run_example_case(name):
     output = subprocess.check_output(
-        ["moon", "run", "src/examples", "--target", "js", "--", "--case", "disk"],
+        ["moon", "run", "src/examples", "--target", "js", "--", "--case", name],
         cwd=Path(__file__).resolve().parents[1],
         text=True,
     )
-    result = parse_disk_output(output)
+    return parse_case_output(output)
+
+
+def verify_smallest_enclosing_disk():
+    result = run_example_case("disk")
     check_disk_result(result)
 
     with np.testing.assert_raises(AssertionError):
-        parse_disk_output(output.rstrip("\r\n") + "\n\n")
+        parse_case_output(json.dumps(result) + "\n\n")
     for field in ("cx", "cy", "radius"):
         with np.testing.assert_raises(AssertionError):
             check_disk_result({**result, field: result[field] + 0.1})
@@ -85,28 +98,87 @@ def verify_smallest_enclosing_disk():
     print("[PASS] Live smallest enclosing disk matches the analytical circle and covers all six points")
 
 
-def verify_robust_portfolio_socp():
-    kappa = 1.5
+def robust_portfolio_risk(weights):
+    return math.sqrt(float(weights @ SIGMA @ weights))
 
+
+def check_robust_portfolio_result(result, optimum):
+    if result["status"] != "Optimal":
+        raise AssertionError(f"Expected an optimal robust portfolio, got {result['status']}")
+    values = result["weights"]
+    if not isinstance(values, list) or len(values) != len(NAMES) or not all(map(is_finite_number, values)):
+        raise AssertionError("Expected six finite portfolio weights in asset order")
+    risk, objective = result["risk"], result["objective"]
+    if not is_finite_number(risk) or risk < 0 or not is_finite_number(objective):
+        raise AssertionError("Expected a finite nonnegative risk and finite objective")
+
+    tol = 1e-6
+    weights = np.array(values)
+    if np.any(weights < -tol) or np.any(weights > ROBUST_WEIGHT_CAP + tol):
+        raise AssertionError("Portfolio weights are outside [0, 0.5]")
+    np.testing.assert_allclose(weights.sum(), 1.0, atol=tol, rtol=0, err_msg="Portfolio budget")
+    risk_reference = robust_portfolio_risk(weights)
+    objective_reference = float(MU @ weights) - ROBUST_KAPPA * risk_reference
+    np.testing.assert_allclose(risk, risk_reference, atol=tol, rtol=0, err_msg="Risk from reported weights")
+    np.testing.assert_allclose(objective, objective_reference, atol=tol, rtol=0, err_msg="Objective from reported weights")
+    np.testing.assert_allclose(objective, optimum, atol=tol, rtol=0, err_msg="Independent SciPy optimum")
+
+
+def verify_robust_portfolio_socp():
     def obj(w):
-        vol = math.sqrt(max(float(w @ SIGMA @ w), 1e-18))
-        return -(float(MU @ w) - kappa * vol)
+        return -(float(MU @ w) - ROBUST_KAPPA * robust_portfolio_risk(w))
 
     def obj_jac(w):
-        vol = math.sqrt(max(float(w @ SIGMA @ w), 1e-18))
-        return -MU + kappa * (SIGMA @ w) / vol
+        vol = max(robust_portfolio_risk(w), 1e-9)
+        return -MU + ROBUST_KAPPA * (SIGMA @ w) / vol
 
     res = minimize(
         obj,
         np.ones(6) / 6.0,
         jac=obj_jac,
-        bounds=[(0.0, 0.5)] * 6,
+        bounds=[(0.0, ROBUST_WEIGHT_CAP)] * len(NAMES),
         constraints=[{"type": "eq", "fun": lambda w: np.sum(w) - 1.0, "jac": lambda w: np.ones(6)}],
         method="SLSQP",
         options={"ftol": 1e-10, "maxiter": 500},
     )
-    assert res.success, res.message
-    check("Robust Ellipsoidal Portfolio SOCP (kappa=1.5)", -res.fun, -0.02622927526278558, tol=1e-6)
+    if not res.success:
+        raise AssertionError(res.message)
+    result = run_example_case("robust-portfolio")
+    optimum = -res.fun
+    check_robust_portfolio_result(result, optimum)
+
+    reallocated = result["weights"].copy()
+    reallocated[0] += 0.01
+    reallocated[1] -= 0.01
+    for changes in (
+        {"weights": reallocated},
+        {"weights": [0.6, 0.4, 0.0, 0.0, 0.0, 0.0]},
+        {"weights": [0.0] * len(NAMES)},
+        {"weights": result["weights"][:-1]},
+        {"weights": [None, *result["weights"][1:]]},
+        {"risk": result["risk"] + 0.01},
+        {"risk": -1.0},
+        {"objective": result["objective"] + 0.01},
+        {"status": "NumericalError"},
+        {"risk": math.nan},
+    ):
+        with np.testing.assert_raises(AssertionError):
+            check_robust_portfolio_result({**result, **changes}, optimum)
+
+    equal_weights = np.ones(6) / 6
+    equal_risk = robust_portfolio_risk(equal_weights)
+    with np.testing.assert_raises_regex(AssertionError, "Independent SciPy optimum"):
+        check_robust_portfolio_result(
+            {
+                "status": "Optimal",
+                "weights": equal_weights.tolist(),
+                "risk": equal_risk,
+                "objective": float(MU @ equal_weights) - ROBUST_KAPPA * equal_risk,
+            },
+            optimum,
+        )
+
+    print(f"[PASS] Live robust portfolio: objective={result['objective']:.10f}, SciPy={optimum:.10f}")
 
 
 def verify_vol_capped_cardinality_misocp():

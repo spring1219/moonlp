@@ -26,6 +26,29 @@ fn run_disk_case() -> Unit {
 }
 
 ///|
+fn run_robust_portfolio_case() -> Unit {
+  let portfolio = @moonlp.build_robust_portfolio_socp(kappa=1.5, max_weight=0.5)
+  let solution = portfolio.solve()
+  guard solution.status == @moonlp.Optimal else {
+    println("Robust portfolio solve failed: \{@debug.to_string(solution.status)}")
+    @env.exit(1)
+  }
+  let primal = solution.primal
+  guard primal.length() == 7 && primal.all(value => value.is_finite()) &&
+    primal[6] >= 0.0 && solution.objective.is_finite() else {
+    println("Robust portfolio solve produced invalid weights, risk or objective")
+    @env.exit(1)
+  }
+  let result = Json::object({
+    "status": Json::string("Optimal"),
+    "weights": Json::array(primal[:6].map(value => Json::number(value))),
+    "risk": Json::number(primal[6]),
+    "objective": Json::number(solution.objective),
+  })
+  println(result.stringify())
+}
+
+///|
 #cfg(target="js")
 fn example_arguments() -> ArrayView[String] {
   // Node includes both its executable and the script path in process.argv.
@@ -52,8 +75,12 @@ fn main {
       run_disk_case()
       return
     }
+    ["--case", "robust-portfolio"] => {
+      run_robust_portfolio_case()
+      return
+    }
     _ => {
-      println("Usage: examples [--case disk]")
+      println("Usage: examples [--case disk|robust-portfolio]")
       @env.exit(2)
     }
   }

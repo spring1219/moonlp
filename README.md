@@ -14,6 +14,8 @@
 
 运行 `moon run src/examples --target js -- --case disk` 会求解最小包围圆。成功时输出一行 JSON，`status` 为 `Optimal`，`cx` 和 `cy` 为圆心坐标，`radius` 为半径。运行 `python verify/verify_socp_misocp.py` 会实时求解该算例，核对解析圆心、半径及全部六个点的覆盖情况。无参运行 `moon run src/examples` 会展示完整算例。
 
+运行 `moon run src/examples --target js -- --case robust-portfolio` 会求解稳健投资组合，风险厌恶系数为 `1.5`，单资产权重上限为 `0.5`。成功时输出一行 JSON，其中 `status` 为 `Optimal`，`weights` 依次对应 `US_Eq`、`Intl_Eq`、`Corp_Bond`、`Gov_Bond`、`REIT`、`Gold`，`risk` 和 `objective` 均为小数。验证脚本会实时核对权重约束、重算风险和目标，并与 SciPy 的独立最优值比较。
+
 可导入的转换器位于 `spring1219/moonlp_interop/adapter`。检出本仓库后可通过 MoonBit 工作区依赖使用；两个 spring1219 模块在本次核查的注册表索引中均未找到。MPS 交接请调用 `@adapter.write_mps_checked(model)`。上游 0.6.0 的写出器会略去绝对值达到 `1e29` 的外侧界限，受检入口对仍属有限的此类界限返回 `Err`；内存适配可保留它们。凸 QCP 的 LP 导出会检查回读能否保留各二次方向。对于 `(x+7y)^2 <= 1`，导出使用等价的二进制缩放，使读取器准确恢复该方向。其余严格共线的输入可允许有限相对舍入，在约 `1e12` 等大坐标且二次方向接近相消时，舍入可能改变临界点的可行性判定。独立方向会丢失或系数超出支持精度时，导出返回 `Err`。离线锥证书按给定数值容差检查连续松弛的可行性、对偶条件和间隙。
 
 规模实验可用 `moon run src/scale_bench --release --target js -- 128` 复现，参数支持 32、64、128。环形模型每行两个非零元，各规模重复求解 20 次并检查解析最优值。Windows 本地用三个独立 Node 进程测得每批中位耗时分别为 8、14、25 ms，进程峰值 RSS 中位数分别为 49956、50092、54448 KiB，含运行时开销。
@@ -115,7 +117,7 @@ let rsol = rocket.solve()       // Optimal 2-burn cost = 75.203126
 
 ## 测试与工程验收
 
-本地 JS、Wasm-GC、Native 各通过严格检查、106 项测试、示例、moonopt 互通和 18 项性能基准。两份验证脚本分别核对 7 项 QP/MIQP 和 6 项 SOCP/MISOCP 算例，最小包围圆使用实时结果，其余算例使用记录值。
+本地 JS、Wasm-GC、Native 各通过严格检查、106 项测试、示例、moonopt 互通和 18 项性能基准。两份验证脚本分别核对 7 项 QP/MIQP 和 6 项 SOCP/MISOCP 算例，最小包围圆和稳健投资组合使用实时结果，其余算例使用记录值。
 
 五份历史 MPS 正文的移除记录、替代模型验证和保留的经典数学算例出处见[第三方数据核查表](THIRD_PARTY_DATA.md)。
 
