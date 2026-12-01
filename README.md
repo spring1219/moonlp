@@ -16,7 +16,7 @@
 
 运行 `moon run src/examples --target js -- --case robust-portfolio` 会求解稳健投资组合，风险厌恶系数为 `1.5`，单资产权重上限为 `0.5`。成功时输出一行 JSON，其中 `status` 为 `Optimal`，`weights` 依次对应 `US_Eq`、`Intl_Eq`、`Corp_Bond`、`Gov_Bond`、`REIT`、`Gold`，`risk` 和 `objective` 均为小数。验证脚本会实时核对权重约束、重算风险和目标，并与 SciPy 的独立最优值比较。
 
-`moon run src/examples --target js -- --case <算例>` 还可运行以下五个算例。成功时输出一行 JSON，含 `status`、`objective` 及下表中的决策向量。三个投资组合沿用上述六资产顺序。`selected` 和 `on` 输出求解器原始数值，Python 在解释二元决策前先检查整数性。
+`moon run src/examples --target js -- --case <算例>` 还可运行以下十一项算例。成功时输出一行 JSON，含 `status`、`objective` 及下表中的决策向量。投资组合沿用上述六资产顺序。`selected`、`on`、`burn` 和 `fire` 保留求解器原始数值，Python 在解释二元决策前先检查整数性。
 
 | 算例 | 决策向量 | 独立检查 |
 | --- | --- | --- |
@@ -25,8 +25,14 @@
 | `vol-capped-misocp` | `weights`、`selected` | 组合约束、波动率上限、基数及收益目标 |
 | `unit-commitment` | `dispatch`、`on` | 出力联动、负荷、备用和含固定项的二次成本 |
 | `sparse-ridge` | `beta`、`selected` | 稀疏联动、基数、残差和岭惩罚 |
+| `chance-constrained` | `x[3]` | 生产量非负、工时、95% 机会约束和利润 |
+| `rocket-socp` | `ux[4]`、`uy[4]` | 状态转移、圆推力、速度界限和跟踪代价 |
+| `rocket-misocp` | `ux[4]`、`uy[4]`、`burn[4]` | 圆推力与开关联动、最多两次点火和含点火项的代价 |
+| `linear-mpc` | `u[8]` | 状态转移、控制与速度界限、跟踪代价 |
+| `svm-dual` | `alpha[8]` | 乘子界限、标签平衡和对偶目标 |
+| `hybrid-mpc` | `u[5]`、`fire[5]` | 状态转移、推力死区、最多三次点火和跟踪代价 |
 
-机组向量顺序为 `Coal_Base`、`CCGT_Mid`、`Gas_Flex`、`Peaker_1`、`Peaker_2`，回归向量按设计矩阵第 0 至第 4 列排列。Python 验证脚本重算可行性与目标，并与 SciPy 或穷举最优值对照。
+机组向量顺序为 `Coal_Base`、`CCGT_Mid`、`Gas_Flex`、`Peaker_1`、`Peaker_2`，回归向量按设计矩阵第 0 至第 4 列排列。控制和开关向量按时间从第 0 步起排列，步长为 0.5。初速度均为零，线性和混杂 MPC 的初始位置为 2，两个圆推力算例的初始位置为 (2, 1.5)。`alpha` 按 SVM 模型中的样本顺序排列，前四个为正类，后四个为负类。Python 验证脚本重算可行性与目标，并用解析解、SciPy 或穷举检查最优值。
 
 对于含二阶锥的模型，求解和离线证书会先合并线性行的重复变量，再用合并后系数的最大绝对值归一化。全零系数行使用右端的绝对值，恒等行使用尺度 1。`Solution.dual` 仍按原线性行的单位返回。`cert_tol` 对线性原始残差和乘子符号使用归一化行单位，因此 `max_primal_violation` 中的线性分量和 `max_dual_violation` 中的线性乘子符号分量都按该尺度报告。变量界限残差沿用变量单位，驻点和锥检验沿用各自的判定尺度。预处理在保留变量上收紧单变量界限时，会将内部界限乘子还原给对应用户行。界限重合时乘子可以不唯一。单变量等式固定变量时，按消元的逆序从驻点条件恢复乘子。由其他多个界限联合固定的变量仍可能缺少单独的原始行乘子。
 
@@ -75,19 +81,19 @@
 
 ### 1. 二阶锥规划（SOCP / QCQP）与混合整数二阶锥规划（MISOCP）— [benchmarks_socp.mbt](src/benchmarks_socp.mbt)
 
-[SOCP / MISOCP 验证脚本](verify/verify_socp_misocp.py) 核验六个结果。最小包围圆、稳健组合、波动率上限组合按实时输出校验，95% 机会约束与两个圆推力算例核对记录值。
+[SOCP / MISOCP 验证脚本](verify/verify_socp_misocp.py) 实时核验最小包围圆、稳健组合、波动率上限组合、95% 机会约束和两个圆推力算例。
 
 | 具体模型 | 锥/离散结构特征 | `moonlp` 实测最优结果 | 独立证明 / SciPy+穷举误差 |
 | :--- | :--- | :--- | :---: |
 | **波动率硬上限基数约束投资组合（MISOCP）** | $\|\Sigma^{1/2}w\|_2 \le 10.5\%$ 锥约束 + 6 选 $\le 3$ 资产 + 最小持仓 10% | 最大收益 **`8.11046%`**（9 节点，**US_Eq 43.21% / Corp_Bond 46.79% / Gold 10.00%**） | vs 41 子集穷举 **`3.74e-11`** |
-| **2D 圆推力矢量火箭制导（SOCP & MISOCP）** | 二次 LQR 目标（自动 epigraph 提升）+ $\sqrt{u_x^2+u_y^2} \le u_{\max} z_t$ + $\le 2$ 次点火 | 连续 SOCP **`69.742457`**；2 次点火 MISOCP **`75.203126`** (`[1,1,0,0]`) | vs SciPy+穷举 **`3.33e-8` / `9.10e-7`** |
+| **2D 圆推力矢量火箭制导（SOCP & MISOCP）** | 二次 LQR 目标（自动 epigraph 提升）+ $\sqrt{u_x^2+u_y^2} \le u_{\max} z_t$ + $\le 2$ 次点火 | 连续 SOCP **`69.742457`**；2 次点火 MISOCP **`75.203126`** (`[1,1,0,0]`) | vs SciPy+穷举 **`3.31e-8` / `9.11e-7`** |
 | **椭球不确定集鲁棒投资组合（Robust SOCP）** | $\max \mu^T w - 1.5 \|\Sigma^{1/2} w\|_2$ | 最坏情形收益 **`-0.02622928`**（风险 `5.350%`） | Conic KKT=`true`；**`2.19e-11`** |
 | **95% 高斯机会约束生产规划（SOCP）** | $\Pr(\tilde{a}^T x \le 100) \ge 95\%$ 精确等价二阶锥 | 安全最大利润 **`2046.9777`** | Conic KKT=`true`；**`9.52e-8`** |
 | **最小包围圆 / 5G 基站覆盖半径（SOCP）** | 6 个 Lorentz 锥 $\|x - p_i\|_2 \le r$ | 最小半径 **`2.32142858`**，圆心 `(2.000, 1.1786)` | Conic KKT=`true`；**`7.21e-9`** |
 
 ### 2. 混合整数二次规划（MIQP）与凸 QP — [benchmarks_qp.mbt](src/benchmarks_qp.mbt)
 
-[QP / MIQP 验证脚本](verify/verify_qp_miqp.py) 实时核验 Markowitz QP、限持仓 MIQP、机组组合和稀疏岭回归，对线性 MPC、SVM 对偶及混杂 MPC 核对记录值。
+[QP / MIQP 验证脚本](verify/verify_qp_miqp.py) 实时核验 Markowitz QP、限持仓 MIQP、机组组合、稀疏岭回归、线性 MPC、SVM 对偶和混杂 MPC。
 
 | 具体模型 | 类型与结构特征 | `moonlp` 全局最优结果 | 穷举+SciPy 误差 |
 | :--- | :--- | :--- | :---: |
@@ -109,7 +115,7 @@ moon run src/examples
 moon run interop_moonopt
 moon bench --release
 
-# 独立 Python / SciPy (numpy>=1.26, scipy>=1.13) + 全组合穷举对拍验证（7 项实时输出和 6 项记录值验证，现有 CI `verify-scipy` 调用这两份脚本）
+# 实时独立验算全部 13 项算例，需 numpy>=1.26 和 scipy>=1.13
 python verify/verify_socp_misocp.py
 python verify/verify_qp_miqp.py
 
@@ -149,11 +155,11 @@ python verify/verify_package_consumer.py \
   _build/publish/spring1219-moonlp_interop-0.1.1.zip
 ```
 
-验收器用两个 ZIP 在仓库外建立独立工作区。核心消费者运行建模、求解、原单位乘子与离线验签，互通消费者从单独解压的互通包加载 `adapter`，验证 moonopt 转换、MPS 往返与锥扩展。JS source map 记录实际使用的包内源码路径。缺包、互换、损坏或依赖版本不匹配会导致失败。互通工作区需要已缓存的 `Freon793/moonopt@0.6.0` 或能访问 MoonBit 注册表。可重复指定 `--target` 选择后端，默认验证 Native、JS 和 Wasm-GC。候选包的工程结果来自本地复测。
+验收器用两个 ZIP 在仓库外建立独立工作区。核心消费者运行建模、求解、原单位乘子与离线验签，互通消费者从单独解压的互通包加载 `adapter`，验证 moonopt 转换、MPS 往返与锥扩展。JS source map 记录实际使用的包内源码路径。缺包、互换、损坏或依赖版本不匹配会导致失败。互通工作区需要已缓存的 `Freon793/moonopt@0.6.0` 或能访问 MoonBit 注册表。可重复指定 `--target` 选择后端，默认验证 Native、JS 和 Wasm-GC。`verify-scipy` 工作流在构建和核查双 ZIP 后执行同一套消费检查。候选包的工程结果来自本地复测。
 
 ## 测试与工程验收
 
-本地 JS、Wasm-GC、Native 各通过严格检查、111 项测试、示例、moonopt 互通和 18 项性能基准。两份独立脚本核对 13 项算例，其中 7 项实时读取 MoonBit 输出，另 6 项核对记录值。风险演示另有三档实时验证。
+本地 JS、Wasm-GC、Native 各通过严格检查、111 项测试、示例、moonopt 互通和 18 项性能基准。两份独立脚本实时运行全部 13 项算例，核对决策可行性和最优值。风险演示另有三档实时验证。
 
 五份历史 MPS 正文的移除记录、替代模型验证和保留的经典数学算例出处见[第三方数据核查表](THIRD_PARTY_DATA.md)。
 

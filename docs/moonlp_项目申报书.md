@@ -33,10 +33,10 @@
 本项目非移植项目。在生态互操作、接口风格与标准算例对拍上参考或集成了以下公开项目：
 - `Freon793/moonopt@0.6.0`（https://github.com/Freon793/moonopt ）：在独立工作区伴随模块 `interop_moonopt/` 中直接作为依赖集成，用于演示线性基线复用、`from_moonopt()` 原地扩展及格式边界实测；
 - `microlp`（[0.8.0 清单](https://github.com/Specy/microlp/blob/0f56e150a3fd5fe83eee4efa351315d4e80905dd/Cargo.toml#L1-L10)，Apache-2.0）与 `good_lp`（https://github.com/rust-or/good_lp ，MIT 协议）：参考其轻量化纯代码建模表达式组织风格；
-- SciPy（`scipy.optimize.minimize`）用于独立求解参考模型。13 项对拍中，7 项读取实时 MoonBit 输出并重算可行性和目标，6 项核对记录值。风险演示另对 1%、5%、10% 三档实时输出核对产量、利润与产能残差。
+- SciPy（`scipy.optimize.minimize`）用于独立求解参考模型。全部 13 项对拍都读取实时 MoonBit 输出并重算可行性和目标。风险演示另对 1%、5%、10% 三档实时输出核对产量、利润与产能残差。
 
 ## 8. GitHub 仓库链接
-公开源码与 CI 配置见 [项目仓库](https://github.com/spring1219/moonlp)。下列结果来自 `v1.2.0` 本地发布候选。`wasm-gc` / `js` / `native` 三后端各通过 `--deny-warn` 严格检查、**111 项测试**（106 项核心及 5 项 `Freon793/moonopt@0.6.0` 互通与 `adapter` 测试）、示例、风险梯度演示（`src/risk_demo`）、规模测量（`src/scale_bench`）及 18 项性能基准；`verify-scipy` CI 实时调用 `verify_live_risk.py`（1%/5%/10% 实时对拍）并完成 13 组 QP/MIQP/SOCP/MISOCP 交叉核验。
+下列结果来自 `v1.2.0` 本地发布候选。`wasm-gc`、`js` 和 `native` 三后端各通过 `--deny-warn` 严格检查、**111 项测试**（106 项核心及 5 项 `Freon793/moonopt@0.6.0` 互通与 `adapter` 测试）、示例、风险梯度演示、规模测量及 18 项性能基准。`verify-scipy` 工作流执行三档风险对拍、13 组 QP/MIQP/SOCP/MISOCP 实时核验，以及双 ZIP 的库外消费检查。[项目仓库](https://github.com/spring1219/moonlp)
 
 核心 `1.2.0` 与互通 `0.1.1` 双 ZIP 的库外验证覆盖建模、求解、离线验签、内存模型转换、MPS 往返和锥扩展。三后端均通过，操作步骤见 [双包复现说明](../README.md#分发包与库外消费)。
 

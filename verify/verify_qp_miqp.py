@@ -1,7 +1,6 @@
 """
 Independent mathematical cross-verification for moonlp v1.2.0 QP & MIQP models.
-Uses NumPy and SciPy with subset enumeration for MIQP. The selected live cases
-validate the solver's decisions alongside the independent reference optimum.
+Uses live MoonBit decisions, NumPy and SciPy, with subset enumeration for MIQP.
 """
 import itertools
 import sys
@@ -28,13 +27,6 @@ SIGMA = np.array([
     [0.0020, 0.0050, 0.0015, 0.0010, 0.0030, 0.0225],
 ])
 NAMES = ["US_Eq", "Intl_Eq", "Corp_Bond", "Gov_Bond", "REIT", "Gold"]
-
-
-def check(label, got, expected, tol=1e-6):
-    err = abs(got - expected)
-    status = "PASS" if err <= tol else "FAIL"
-    print(f"[{status}] {label}: scipy={got:.12f}, moonlp={expected:.12f}, |diff|={err:.2e}")
-    live_cases.require(err <= tol, f"Mismatch on {label}: {got} vs {expected}")
 
 
 def markowitz_objective(weights):
@@ -110,14 +102,14 @@ def verify_linear_mpc_qp():
     N = 8
     dt = 0.5
     half_dt2 = 0.5 * dt * dt
-    # Vars: p_1..p_N (0..N-1), v_1..v_N (N..2N-1), u_0..u_{N-1} (2N..3N-1)
+    # The reference solves with explicit states. The validator replays from controls.
     q_diag = np.zeros(3 * N)
     for t in range(N):
         q_diag[t] = 20.0 if t == N - 1 else 10.0
         q_diag[N + t] = 4.0 if t == N - 1 else 2.0
         q_diag[2 * N + t] = 0.5
 
-    bounds = [(-1e9, 1e9)] * N + [(-1.5, 1.5)] * N + [(-1.0, 1.0)] * N
+    bounds = [(None, None)] * N + [(-1.5, 1.5)] * N + [(-1.0, 1.0)] * N
     A_eq = []
     b_eq = []
     for t in range(N):
@@ -153,7 +145,24 @@ def verify_linear_mpc_qp():
         options={"ftol": 1e-14, "maxiter": 1000},
     )
     live_cases.require(res.success, str(res.message))
-    check("Constrained Linear MPC QP (N=8)", res.fun, 38.79579681548938, tol=1e-6)
+
+    def tracking_cost(controls):
+        positions, velocities = live_cases.mpc_trajectory(2.0, controls)
+        tol = live_cases.FEASIBILITY_TOL
+        live_cases.require(np.all(np.abs(controls) <= 1.0 + tol), "Linear MPC control bounds")
+        live_cases.require(np.all(np.abs(velocities) <= 1.5 + tol), "Linear MPC velocity bounds")
+        return live_cases.mpc_tracking_cost(positions, velocities, controls)
+
+    def validate(result):
+        controls = live_cases.finite_vector(result, "u", N)
+        return live_cases.compare_objective(result, tracking_cost(controls), res.fun, tolerance=1e-6)
+
+    live_cases.verify_live_case(
+        "linear-mpc", validate, "u", [1.0] * N,
+        {"u": [0.0] * N, "objective": tracking_cost(np.zeros(N))},
+        infeasible_reason="Linear MPC velocity bounds",
+        infeasible_changes=(({"u": [1.1] + [0.0] * (N - 1)}, "Linear MPC control bounds"),),
+    )
 
 
 def verify_svm_dual_qp():
@@ -163,8 +172,12 @@ def verify_svm_dual_qp():
     ])
     ys = np.array([1.0, 1.0, 1.0, 1.0, -1.0, -1.0, -1.0, -1.0])
     K = np.outer(ys, ys) * (xs @ xs.T)
+
+    def objective(alpha):
+        return 0.5 * float(alpha @ K @ alpha) - float(alpha.sum())
+
     res = minimize(
-        lambda a: 0.5 * float(a @ K @ a) - float(np.sum(a)),
+        objective,
         np.zeros(8),
         jac=lambda a: K @ a - np.ones(8),
         bounds=[(0.0, 10.0)] * 8,
@@ -173,7 +186,20 @@ def verify_svm_dual_qp():
         options={"ftol": 1e-14, "maxiter": 500},
     )
     live_cases.require(res.success, str(res.message))
-    check("Soft-Margin SVM Dual QP (rank-2 PSD)", res.fun, -0.09289363677146076, tol=1e-7)
+
+    def validate(result):
+        alpha = live_cases.finite_vector(result, "alpha", len(ys))
+        tol = live_cases.FEASIBILITY_TOL
+        live_cases.require(np.all((alpha >= -tol) & (alpha <= 10.0 + tol)), "SVM alpha bounds")
+        live_cases.require(abs(float(ys @ alpha)) <= tol, "SVM label balance")
+        return live_cases.compare_objective(result, objective(alpha), res.fun, tolerance=1e-7)
+
+    live_cases.verify_live_case(
+        "svm-dual", validate, "alpha", [1.0] + [0.0] * 7,
+        {"alpha": [0.0] * 8, "objective": objective(np.zeros(8))},
+        infeasible_reason="SVM label balance",
+        infeasible_changes=(({"alpha": [11.0] * 8}, "SVM alpha bounds"),),
+    )
 
 
 def verify_unit_commitment_miqp():
@@ -277,49 +303,55 @@ def verify_best_subset_ridge_miqp():
 
 
 def verify_hybrid_mpc_miqp():
-    N = 5
-    dt = 0.5
-    h2 = 0.125
-    best = float("inf")
-    best_seq = None
-    for mask in range(32):
-        z = [(mask >> t) & 1 for t in range(N)]
-        if sum(z) > 3:
-            continue
-        def eval_cost(u_act, active_idx, z_vec):
-            u = np.zeros(N)
-            for k, t in enumerate(active_idx):
-                u[t] = u_act[k]
-            p, v = 2.0, 0.0
-            cost = 0.2 * sum(z_vec) + 0.25 * float(np.sum(u * u))
-            for t in range(N):
-                p = p + dt * v - h2 * u[t]
-                v = v - dt * u[t]
-                if abs(v) > 2.0 + 1e-7:
-                    return 1e12
-                qp = 20.0 if t == N - 1 else 10.0
-                qv = 4.0 if t == N - 1 else 2.0
-                cost += 0.5 * (qp * p * p + qv * v * v)
-            return cost
-        active = [t for t in range(N) if z[t] == 1]
-        if not active:
-            val = eval_cost(np.array([]), [], z)
-            if val < best:
-                best = val
-                best_seq = (z, [])
-        else:
+    steps = 5
+    zeros = np.zeros(steps)
+
+    def tracking_cost(controls, fire):
+        positions, velocities = live_cases.mpc_trajectory(2.0, -controls)
+        return live_cases.mpc_tracking_cost(positions, velocities, controls) + 0.2 * float(fire.sum())
+
+    zero_cost = tracking_cost(zeros, zeros)
+    best, best_fire, best_controls = zero_cost, zeros, zeros
+    # At most three firings of at most one unit imply |v| <= 1.5 < 2.
+    for count in range(1, 4):
+        for active in itertools.combinations(range(steps), count):
+            fire = np.zeros(steps)
+            fire[list(active)] = 1.0
             res = minimize(
-                lambda ua: eval_cost(ua, active, z),
-                np.full(len(active), 0.6),
-                bounds=[(0.3, 1.0)] * len(active),
+                lambda u: tracking_cost(u, fire),
+                0.6 * fire,
+                bounds=[(0.3, 1.0) if enabled else (0.0, 0.0) for enabled in fire],
                 method="SLSQP",
-                options={"ftol": 1e-14, "maxiter": 500},
+                options={"ftol": 1e-12, "maxiter": 500},
             )
-            if res.success and res.fun < best:
-                best = res.fun
-                best_seq = (z, [round(float(v), 4) for v in res.x])
-    print(f"    Exact Hybrid MPC firing = z={best_seq[0]}, u={best_seq[1]}")
-    check("Hybrid Switched-Thruster Deadzone MPC MIQP", best, 41.2281250000146, tol=1e-5)
+            live_cases.require(res.success, f"Hybrid MPC reference for {active}: {res.message}")
+            if res.fun < best:
+                best, best_fire, best_controls = res.fun, fire, res.x
+    print(f"    Exact Hybrid MPC firing = {best_fire.astype(int)}, u={np.round(best_controls, 4)}")
+
+    def validate(result):
+        controls = live_cases.finite_vector(result, "u", steps)
+        fire = live_cases.binary_vector(result, "fire", steps)
+        tol = live_cases.FEASIBILITY_TOL
+        live_cases.require(fire.sum() <= 3, "Hybrid MPC firing limit")
+        live_cases.require(np.all(controls >= 0.3 * fire - tol), "Hybrid MPC minimum impulse")
+        live_cases.require(np.all(controls <= fire + tol), "Hybrid MPC firing linkage")
+        positions, velocities = live_cases.mpc_trajectory(2.0, -controls)
+        live_cases.require(np.all(np.abs(velocities) <= 2.0 + tol), "Hybrid MPC velocity bounds")
+        cost = live_cases.mpc_tracking_cost(positions, velocities, controls) + 0.2 * fire.sum()
+        return live_cases.compare_objective(result, cost, best, tolerance=1e-5)
+
+    live_cases.verify_live_case(
+        "hybrid-mpc", validate, "u", [1.1] * steps,
+        {"u": zeros.tolist(), "fire": zeros.tolist(), "objective": zero_cost},
+        binary_field="fire",
+        infeasible_reason="Hybrid MPC firing linkage",
+        infeasible_changes=(
+            ({"fire": [1] * steps}, "Hybrid MPC firing limit"),
+            ({"u": [0.1, 0, 0, 0, 0], "fire": [1, 0, 0, 0, 0]}, "Hybrid MPC minimum impulse"),
+            ({"u": [0.3, 0, 0, 0, 0], "fire": zeros.tolist()}, "Hybrid MPC firing linkage"),
+        ),
+    )
 
 
 if __name__ == "__main__":
@@ -330,4 +362,4 @@ if __name__ == "__main__":
     verify_unit_commitment_miqp()
     verify_best_subset_ridge_miqp()
     verify_hybrid_mpc_miqp()
-    print("\nALL 7 QP/MIQP MODELS VERIFIED (4 LIVE, 3 RECORDED)")
+    print("\nALL 7 QP/MIQP MODELS VERIFIED LIVE")

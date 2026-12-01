@@ -1,8 +1,7 @@
 """
 Independent mathematical cross-verification for moonlp v1.2.0 SOCP & MISOCP models.
-Uses SciPy SLSQP (with exact analytical Jacobians for portable convergence across SciPy versions)
-+ exact combinatorial enumeration over all binary subsets to cross-check recorded objectives.
-The enclosing disk and robust portfolio are solved live and checked independently.
+Uses live MoonBit decisions, analytical geometry, SciPy SLSQP, and exhaustive
+enumeration of the binary subsets.
 """
 import itertools
 import json
@@ -28,13 +27,9 @@ SIGMA = np.array([
 NAMES = ["US_Eq", "Intl_Eq", "Corp_Bond", "Gov_Bond", "REIT", "Gold"]
 ROBUST_KAPPA = 1.5
 ROBUST_WEIGHT_CAP = 0.5
-
-
-def check(label, got, expected, tol=1e-5):
-    err = abs(got - expected)
-    status = "PASS" if err <= tol else "FAIL"
-    print(f"[{status}] {label}: ref={got:.10f}, moonlp={expected:.10f}, |diff|={err:.2e}")
-    live_cases.require(err <= tol, f"Mismatch on {label}: {got} vs {expected}")
+PRODUCTION_MEAN = np.array([2.0, 3.0, 1.5])
+PRODUCTION_STD = np.array([0.5, 0.8, 0.4])
+PRODUCTION_PROFIT = np.array([50.0, 65.0, 45.0])
 
 
 def check_disk_result(result):
@@ -212,28 +207,25 @@ def verify_vol_capped_cardinality_misocp():
     )
 
 
+def production_capacity_slack(quantile, quantities):
+    return 100.0 - PRODUCTION_MEAN @ quantities - quantile * np.linalg.norm(PRODUCTION_STD * quantities)
+
+
 def reference_production(z_a):
-    mean = np.array([2.0, 3.0, 1.5])
-    std = np.array([0.5, 0.8, 0.4])
-    std2 = std * std
-    profit = np.array([50.0, 65.0, 45.0])
-
-    def cc_fun(x):
-        s = math.sqrt(max(float(np.sum(std2 * x * x)), 1e-18))
-        return 100.0 - float(mean @ x) - z_a * s
-
     def cc_jac(x):
-        s = math.sqrt(max(float(np.sum(std2 * x * x)), 1e-18))
-        return -mean - z_a * (std2 * x) / s
+        sigma = np.linalg.norm(PRODUCTION_STD * x)
+        if sigma == 0.0:
+            return -PRODUCTION_MEAN
+        return -PRODUCTION_MEAN - z_a * PRODUCTION_STD ** 2 * x / sigma
 
     res = minimize(
-        lambda x: -float(profit @ x) / 100.0,
+        lambda x: -float(PRODUCTION_PROFIT @ x) / 100.0,
         np.array([10.0, 10.0, 10.0]),
-        jac=lambda x: -profit / 100.0,
+        jac=lambda x: -PRODUCTION_PROFIT / 100.0,
         bounds=[(0.0, None)] * 3,
         constraints=[
             {"type": "ineq", "fun": lambda x: 40.0 - float(np.sum(x)), "jac": lambda x: -np.ones(3)},
-            {"type": "ineq", "fun": cc_fun, "jac": cc_jac},
+            {"type": "ineq", "fun": lambda x: production_capacity_slack(z_a, x), "jac": cc_jac},
         ],
         method="SLSQP",
         options={"ftol": 1e-10, "maxiter": 500},
@@ -244,70 +236,103 @@ def reference_production(z_a):
 
 
 def verify_chance_constrained_socp():
-    res = reference_production(1.644854)
-    mean = np.array([2.0, 3.0, 1.5])
-    std2 = np.square([0.5, 0.8, 0.4])
-    sigma_x = math.sqrt(float(np.sum(std2 * res.x * res.x)))
-    z_score = (100.0 - float(mean @ res.x)) / sigma_x
-    exceed_prob = 0.5 * math.erfc(z_score / math.sqrt(2.0))
-    print(f"    95% Chance-Constrained x = {np.round(res.x, 4)}, exceedance prob = {exceed_prob * 100:.4f}% (vs 50.00% for LP)")
-    check("95% Gaussian Chance-Constrained SOCP", -res.fun, 2046.9776935197942, tol=1e-5)
+    quantile = 1.644854
+    optimum = -reference_production(quantile).fun
 
+    def validate(result):
+        x = live_cases.finite_vector(result, "x", 3)
+        tol = live_cases.FEASIBILITY_TOL
+        live_cases.require(np.all(x >= -tol), "Production quantities must be nonnegative")
+        live_cases.require(x.sum() <= 40.0 + tol, "Production labor limit")
+        live_cases.require(production_capacity_slack(quantile, x) >= -tol, "Production chance constraint")
+        return live_cases.compare_objective(result, float(PRODUCTION_PROFIT @ x), optimum, tolerance=1e-5)
 
-def eval_rocket_cost(u_seq, active_z=None):
-    N = 4
-    dt, h2 = 0.5, 0.125
-    px, py, vx, vy = 2.0, 1.5, 0.0, 0.0
-    cost = 0.5 * sum(active_z) if active_z is not None else 0.0
-    for t in range(N):
-        ux, uy = u_seq[2 * t], u_seq[2 * t + 1]
-        px = px + dt * vx + h2 * ux
-        py = py + dt * vy + h2 * uy
-        vx = vx + dt * ux
-        vy = vy + dt * uy
-        qp = 20.0 if t == N - 1 else 10.0
-        qv = 4.0 if t == N - 1 else 2.0
-        cost += 0.5 * (qp * (px * px + py * py) + qv * (vx * vx + vy * vy))
-        cost += 0.25 * (ux * ux + uy * uy)
-    return cost
+    live_cases.verify_live_case(
+        "chance-constrained", validate, "x", [0.0, 40.0, 0.0],
+        {"x": [0.0] * 3, "objective": 0.0},
+        infeasible_reason="Production chance constraint",
+        infeasible_changes=(
+            ({"x": [0.0, 0.0, 41.0]}, "Production labor limit"),
+            ({"x": [0.0, -1.0, 0.0]}, "Production quantities must be nonnegative"),
+        ),
+    )
 
 
 def verify_rocket_socp_and_misocp():
-    # Continuous 4-step circular-thrust SOCP
-    cons = [{"type": "ineq", "fun": lambda u, t=t: 1.0 - (u[2 * t] ** 2 + u[2 * t + 1] ** 2)} for t in range(4)]
-    res = minimize(
-        eval_rocket_cost,
-        np.full(8, -0.4),
-        bounds=[(-1.0, 1.0)] * 8,
-        constraints=cons,
-        method="SLSQP",
-        options={"ftol": 1e-10, "maxiter": 500},
-    )
-    live_cases.require(res.success, str(res.message))
-    check("2D Isotropic Circular-Thrust Rocket SOCP (N=4)", res.fun, 69.74245692941984, tol=1e-5)
+    steps = 4
+    zeros = np.zeros((steps, 2))
+    initial_position = np.array([2.0, 1.5])
 
-    # Exact brute-force over all <=2-burn binary schedules (11 schedules)
-    best = float("inf")
-    best_z = None
-    for mask in range(16):
-        z = [(mask >> t) & 1 for t in range(4)]
-        if sum(z) > 2:
-            continue
-        bnds = [(-1.0, 1.0) if z[t] else (0.0, 0.0) for t in range(4) for _ in range(2)]
-        x0 = np.array([-0.4 if z[t] else 0.0 for t in range(4) for _ in range(2)])
-        res_s = minimize(
-            lambda u, z=z: eval_rocket_cost(u, z),
-            x0,
-            bounds=bnds,
-            constraints=cons,
+    def tracking_cost(controls):
+        positions, velocities = live_cases.mpc_trajectory(initial_position, controls)
+        return live_cases.mpc_tracking_cost(positions, velocities, controls)
+
+    def reference(active):
+        def thrust_slack(values):
+            return 1.0 - np.sum(values.reshape(steps, 2)[list(active)] ** 2, axis=1)
+
+        # The per-axis velocity limit follows from four half-second unit thrusts.
+        res = minimize(
+            lambda u: tracking_cost(u.reshape(steps, 2)),
+            np.array([-0.4 if t in active else 0.0 for t in range(steps) for _ in range(2)]),
+            bounds=[(-1.0, 1.0) if t in active else (0.0, 0.0) for t in range(steps) for _ in range(2)],
+            constraints=[{"type": "ineq", "fun": thrust_slack}],
             method="SLSQP",
             options={"ftol": 1e-10, "maxiter": 500},
         )
-        if res_s.success and res_s.fun < best:
-            best = res_s.fun
-            best_z = z
-    print(f"    Exact Switched 2D Rocket burn schedule = z={best_z}")
-    check("2D Switched Circular-Thrust Rocket MISOCP (<=2 burns)", best, 75.20312590949864, tol=1e-5)
+        live_cases.require(res.success, f"Circular thrust reference for {active}: {res.message}")
+        return res.fun
+
+    continuous_optimum = reference(tuple(range(steps)))
+    stopped_cost = tracking_cost(zeros)
+    switched_optimum, best_active = stopped_cost, ()
+    for count in (1, 2):
+        for active in itertools.combinations(range(steps), count):
+            value = reference(active) + 0.5 * count
+            if value < switched_optimum:
+                switched_optimum, best_active = value, active
+    print(f"    Exact switched circular thrust active steps = {best_active}")
+
+    def validate(result, switched):
+        ux = live_cases.finite_vector(result, "ux", steps)
+        uy = live_cases.finite_vector(result, "uy", steps)
+        controls = np.column_stack((ux, uy))
+        thrust_limit = np.ones(steps)
+        switching_cost = 0.0
+        optimum = continuous_optimum
+        if switched:
+            burn = live_cases.binary_vector(result, "burn", steps)
+            live_cases.require(burn.sum() <= 2, "Circular thrust burn limit")
+            thrust_limit = burn
+            switching_cost = 0.5 * burn.sum()
+            optimum = switched_optimum
+        tol = live_cases.FEASIBILITY_TOL
+        live_cases.require(np.all(np.hypot(ux, uy) <= thrust_limit + tol), "Circular thrust capability")
+        positions, velocities = live_cases.mpc_trajectory(initial_position, controls)
+        live_cases.require(np.all(np.abs(velocities) <= 2.0 + tol), "Circular thrust velocity bounds")
+        cost = live_cases.mpc_tracking_cost(positions, velocities, controls) + switching_cost
+        return live_cases.compare_objective(result, cost, optimum, tolerance=1e-5)
+
+    stopped = {"ux": [0.0] * steps, "uy": [0.0] * steps, "objective": stopped_cost}
+    diagonal = {"ux": [0.8, 0.0, 0.0, 0.0], "uy": [0.8, 0.0, 0.0, 0.0]}
+    live_cases.verify_live_case(
+        "rocket-socp", lambda result: validate(result, False), "ux", [1.1] * steps, stopped,
+        other_vector_fields=("uy",),
+        infeasible_reason="Circular thrust capability",
+        infeasible_changes=((diagonal, "Circular thrust capability"),),
+    )
+    live_cases.verify_live_case(
+        "rocket-misocp", lambda result: validate(result, True), "ux", [1.1] * steps,
+        {**stopped, "burn": [0] * steps},
+        binary_field="burn",
+        other_vector_fields=("uy",),
+        infeasible_reason="Circular thrust capability",
+        infeasible_changes=(
+            ({**diagonal, "burn": [1, 0, 0, 0]}, "Circular thrust capability"),
+            ({"burn": [1] * steps}, "Circular thrust burn limit"),
+            ({"ux": [0.5, 0.0, 0.0, 0.0], "uy": [0.0] * steps, "burn": [0] * steps}, "Circular thrust capability"),
+        ),
+    )
 
 
 if __name__ == "__main__":
@@ -316,4 +341,4 @@ if __name__ == "__main__":
     verify_vol_capped_cardinality_misocp()
     verify_chance_constrained_socp()
     verify_rocket_socp_and_misocp()
-    print("\nALL 6 SOCP / MISOCP MODELS VERIFIED (3 LIVE, 3 RECORDED)")
+    print("\nALL 6 SOCP / MISOCP MODELS VERIFIED LIVE")

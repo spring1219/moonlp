@@ -53,7 +53,7 @@
 ### 6. 客观工程验收与一键复现
 
 - 工程验收与数据合规：JS、Wasm-GC、Native 三后端各通过 `--deny-warn` 严格检查、**111 项测试**（含 106 项核心测试和 5 项 `moonopt` 互通测试）、`examples`、`interop_moonopt`、`risk_demo`、`scale_bench` 与 18 项性能基准；已移除核查表列名的 5 份历史 MPS 正文及教材 MPS 样例，另列仍用于回归的经典数学算例，逐项来源、许可核查与替代验证见 [第三方数据核查表](THIRD_PARTY_DATA.md)。
-- **独立 Python / SciPy 数值对拍 CI**：仓库提供 `verify/verify_live_risk.py`（实时调用 `moon run src/risk_demo` 跨 1%/5%/10% 风险档位与 SciPy 在线比对）以及 `verify/verify_qp_miqp.py`、`verify/verify_socp_misocp.py`（13 组模型中 7 组校验实时输出，6 组核对记录值）。现有 CI 调用这些脚本，本地发布候选运行同样的检查。
+- **独立 Python / SciPy 数值对拍 CI**。两份 QP/MIQP 和 SOCP/MISOCP 验证脚本实时读取全部 13 组模型的求解输出，独立重算决策可行性与目标，并核对最优值。`verify/verify_live_risk.py` 另核验 1%/5%/10% 风险档。`verify-scipy` 工作流也用实际产出的两个 ZIP 完成库外消费检查。
 - 核心 `1.2.0` 与互通 `0.1.1` 已用实际 ZIP 在仓库外完成三个后端的消费验证。互通测试从独立适配包加载。复现命令和规模测量环境见 [README](README.md#分发包与库外消费)。
 - **一键复现命令**：
   ```bash

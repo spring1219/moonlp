@@ -69,7 +69,9 @@ fn example_arguments() -> ArrayView[String] {
 
 ///|
 fn print_case_usage() -> Unit {
-  println("Usage: examples [--case disk|robust-portfolio|markowitz-qp|cardinality-miqp|vol-capped-misocp|unit-commitment|sparse-ridge]")
+  println(
+    "Usage: examples [--case disk|robust-portfolio|markowitz-qp|cardinality-miqp|vol-capped-misocp|unit-commitment|sparse-ridge|chance-constrained|rocket-socp|rocket-misocp|linear-mpc|svm-dual|hybrid-mpc]",
+  )
   @env.exit(2)
 }
 

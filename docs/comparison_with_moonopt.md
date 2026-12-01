@@ -46,14 +46,14 @@
 
 以下 **10 个核心代表模型**均无法被 `moonopt` 或 `moonqp` 直接建模求解（详见 [`src/benchmarks_socp.mbt`](../src/benchmarks_socp.mbt) 与 [`src/benchmarks_qp.mbt`](../src/benchmarks_qp.mbt)），可通过 `moon run src/examples`、`python verify/verify_socp_misocp.py` 与 `python verify/verify_qp_miqp.py` 一键复现。
 
-以下结果区分实时输出和记录值。实时核验覆盖包围圆、稳健组合、波动率上限组合、Markowitz QP、限持仓 MIQP、机组组合和稀疏岭回归。其余 6 项与独立参考核对记录值，其中机会约束生产规划还通过单独的三档风险入口实时验证。
+两份验证脚本实时运行全部 13 个模型，独立核对求解结果的可行性和最优值。机会约束生产规划还有单独的三档风险验证。
 
 ### A. 二阶锥规划（SOCP / QCQP）与混合整数二阶锥规划（MISOCP）
 
 | # | 具体模型 | 锥/离散结构特征 | `moonlp` 实测最优结果 | 独立证明 / SciPy+穷举误差 |
 | :---: | :--- | :--- | :--- | :---: |
 | **1** | **波动率硬上限基数约束投资组合（MISOCP / MIQCQP）** (`build_vol_capped_cardinality_misocp`, 6 选 $\le 3$ 资产, $\sigma \le 10.5\%$) | **非线性波动率锥约束** $\|\Sigma^{1/2}w\|_2 \le 0.105$ + 6 二值选股变量 + 半连续持仓 | 最大收益 **`8.11046%`**（9 节点，`mip_gap≈3.99e-10`，精选 **US_Eq 43.21% / Corp_Bond 46.79% / Gold 10.00%**） | vs 41 子集穷举精确最优 **`3.74e-11`** |
-| **2** | **2D 圆推力矢量火箭制导与开关控制（SOCP & MISOCP）** (`build_isotropic_thrust_mpc_socp` / `build_switched_isotropic_mpc_misocp`) | 二次 LQR 目标（自动 epigraph 提升）+ **精确圆推力锥** $\sqrt{u_{x,t}^2+u_{y,t}^2}\le u_{\max} z_t$ + $\le 2$ 次点火 | 4 步连续 SOCP 代价 **`69.742457`**；限 2 次点火 MISOCP 代价 **`75.203126`**（点火序列 `[1,1,0,0]`） | vs SciPy+全序列穷举 **`3.33e-8` / `9.10e-7`** |
+| **2** | **2D 圆推力矢量火箭制导与开关控制（SOCP & MISOCP）** (`build_isotropic_thrust_mpc_socp` / `build_switched_isotropic_mpc_misocp`) | 二次 LQR 目标（自动 epigraph 提升）+ **精确圆推力锥** $\sqrt{u_{x,t}^2+u_{y,t}^2}\le u_{\max} z_t$ + $\le 2$ 次点火 | 4 步连续 SOCP 代价 **`69.742457`**；限 2 次点火 MISOCP 代价 **`75.203126`**（点火序列 `[1,1,0,0]`） | vs SciPy+全序列穷举 **`3.31e-8` / `9.11e-7`** |
 | **3** | **椭球不确定集鲁棒投资组合（Robust SOCP）** (`build_robust_portfolio_socp`, $\kappa=1.5$) | 精确最大化置信椭球最坏情形收益 $\max \mu^T w - \kappa \|\Sigma^{1/2} w\|_2$ | 最坏情形收益 **`-0.02622928`**（风险 `5.350%`） | Conic KKT=`true`；vs SciPy **`2.19e-11`** |
 | **4** | **95% 高斯机会约束生产规划（Chance-Constrained SOCP）** (`build_chance_constrained_socp`) | 概率约束 $\Pr(\tilde{a}^T x \le 100)\ge 95\%$ 精确等价二阶锥 | 安全最大利润 **`2046.9777`**，$x=(11.495, 9.475, 19.030)$ | Conic KKT=`true`；vs SciPy **`9.52e-8`** |
 | **5** | **最小包围圆 / 5G 基站最小覆盖半径（SOCP）** (`build_smallest_enclosing_disk_socp`) | 6 个 Lorentz 锥 $\|x - p_i\|_2 \le r$ | 最小半径 **`2.32142858`**，圆心 `(2.000, 1.1786)` | Conic KKT=`true` (gap `1.52e-8`)；vs 解析解 **`7.21e-9`** |
@@ -77,9 +77,9 @@
 > 1. **与 `moonopt` 的真实代码级复用与扩展，以及相对已有生态的新增内核**：
 >    - **直接复用与原地扩展 `moonopt`**：通过 `moon.work` 在伴随模块 `interop_moonopt/` 中直接依赖 `Freon793/moonopt@0.6.0`，实现 `from_moonopt(@mopt_model.Model) -> @moonlp.Model` 和带界限检查的 MPS 交接（`write_mps_checked`）——三组端到端案例（生产规划、投资组合、火电机组组合）均先由 `moonopt` 求解线性基线，再直接在 `from_moonopt()` 转换所得的同一模型上原地追加二阶锥/二次目标/离散约束，并实测证明 `moonopt` 会拒绝 `.qps (QUADOBJ)` 且无法求解 CPLEX QCP `.lp`。
 >    - **相对 `moonopt` 与 `moonqp` 的核心新增能力**：`moonopt` 专注纯线性 LP/MILP；`yujieMamba/moonqp` 仅支持连续线性约束 ADMM QP（其 README 明确排除整数变量、非线性/二阶锥约束、不可行/无界证书与 `.qps`/`.lp` 格式）。本项目零 FFI 三后端新增实现：**Nesterov-Todd 自缩放 Mehrotra 原始-对偶二阶锥内点法（`solve_socp`）**、**旋转二阶锥（`add_rotated_soc_constraint`）与主元 Cholesky 二次约束自动提升（`add_quad_constraint`）**、**在整数分支定界节点求解非线性凸松弛的 MISOCP / MIQP 引擎（`solve_misocp` / `solve_miqp`）**、**Wolfe-Conic 强对偶 KKT 独立证明器（`solve_socp_certified` / `certify_qp_solution`）**，以及 **`.qps (QUADOBJ)` 与 CPLEX 二次目标/凸 QCP `.lp` 格式往返（限可表示的模型）**（对不支持导出的仿射右端一般二阶锥显式返回 `Err`）。
-> 2. **具体优化模型与新增可用结果（13 个模型经解析、SciPy 或穷举核验，7 项实时读取输出）**：
+> 2. **具体优化模型与新增可用结果（全部 13 个模型实时运行，经解析、SciPy 或穷举核验）**
 >    - **主决策案例 — 95% 高斯机会约束生产规划（SOCP）**：`moonopt` 确定性 LP 利润 `2333.33` 在模型高斯假设下产能超限概率高达 `50%`；经 `from_moonopt()` 原地追加 95% 机会约束二阶锥后求得安全最大利润 **`2046.98`**、产量 `(11.495, 9.475, 19.030)`，独立回算超限概率严格降至 **`5.00%`**（`4.999996%`，Conic KKT 认证通过，`gap≈2.26e-8`）；
 >    - **风险与离散联合案例 — 波动率硬上限基数约束投资组合（MISOCP）**：`moonopt` 线性基线收益 `10.50%` 但波动率高达 `18.4%`；经 `from_moonopt()` 原地施加 $\|\Sigma^{1/2}w\|_2 \le 10.5\%$ 锥约束与限选 3 只资产约束求得全局最大收益 **`8.11046%`**（`US_Eq 43.21% / Corp_Bond 46.79% / Gold 10.00%`，11 节点，`mip_gap=0`，与 41 子集穷举参考相差小于 `1e-6`）；
 >    - **代码复用与成本核算案例 — 电力机组组合（MILP → MIQP）**：经 `from_moonopt()` 保留全部机组变量与约束并原地追加二次热耗曲线 $a_g p_g^2$，在同样选中 `80 / 55 / 5 MW` 机组组合下，精确核算真实二次总成本 **`3308.30`**（补全线性化 MILP `3220.00` 忽略的 `+88.30` 二次热耗，`mip_gap=0`，误差 `1.64e-11`）；
 >    - **其余工业模型**：2D 圆推力矢量火箭制导 SOCP（`69.7425`，Wolfe-Conic KKT `gap=2.02e-6`）与 2 次点火 MISOCP（`75.2031`）、椭球鲁棒投资组合 SOCP（`-0.026229`）、最小包围圆 5G 基站覆盖 SOCP（`2.321429`）、$L_0$ 稀疏岭回归 MIQP（精准恢复 `{f0, f3}`）与推力死区混杂 MPC MIQP（`41.2281`）。
-> 3. **工程验收**：本地 `wasm-gc` / `js` / `native` 三后端各通过严格检查、**111 项测试**（含 `interop_moonopt/adapter` 与离线锥证书测试）、示例、`moonopt` 互通、`risk_demo`、`scale_bench` 与 18 项性能基准；`verify-scipy` 任务同时执行实时 `verify_live_risk.py` 与两份 SciPy 对拍脚本（7/7 + 6/6）。历史外部基准数据移除与逐项核查见 [第三方数据核查表](../THIRD_PARTY_DATA.md)。
+> 3. **工程验收**。本地 `wasm-gc`、`js` 和 `native` 三后端各通过严格检查、**111 项测试**、示例、`moonopt` 互通和 18 项性能基准。`verify-scipy` 任务执行三档实时风险核验、全部 13 项算例的实时对拍和双 ZIP 的库外消费检查。[第三方数据核查表](../THIRD_PARTY_DATA.md)

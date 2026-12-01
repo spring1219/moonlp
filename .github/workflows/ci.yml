@@ -60,8 +60,9 @@ jobs:
           python verify/verify_qp_miqp.py
           python verify/verify_socp_misocp.py
 
-      - name: Inspect core and interop package contents
+      - name: Inspect core and interop packages and test an external consumer
         run: |
           moon package
           (cd interop_moonopt && moon package)
           python verify/verify_packages.py _build/publish/*.zip
+          python verify/verify_package_consumer.py _build/publish/spring1219-moonlp-*.zip _build/publish/spring1219-moonlp_interop-*.zip
