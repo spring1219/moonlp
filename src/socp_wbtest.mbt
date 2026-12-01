@@ -425,3 +425,69 @@ test "checked QCP export may reject an ellipse or preserve its feasible set" {
     }
   }
 }
+
+///|
+test "checked LP preserves off-axis rank-one strips across scales" {
+  let cases = [
+    (1.0, 7.0, [1.0], 1.0),
+    (1.0, 7.0, [0.125], 0.125),
+    (1.0, 7.0, [0.1], 0.1),
+    (1.0, -7.0, [-8.0], 8.0),
+    (7.0, 1.0, [3.0, -4.0], 5.0),
+  ]
+  for (a, b, scales, radius) in cases {
+    let model = Model::new(Minimize)
+    let x = model.add_continuous_var("x", lb=-1.0e300)
+    let y = model.add_continuous_var("y", lb=-1.0e300)
+    let _ = model.add_continuous_var("unused")
+    let rows = scales.map(scale =>
+      LinearExpr::from_var(x, coeff=a * scale).add_term(y, b * scale),
+    )
+    model.add_soc_constraint("strip", rows, LinearExpr::zero().add_const(radius))
+    guard model.to_lp_string_checked() is Ok(lp) else { fail("rank-one export rejected") }
+    let restored = parse_lp(lp)
+    for (point, feasible) in [
+      // A nontrivial nullspace ray checks the signs of the cross terms.
+      ([2.0 * b, -2.0 * a, 1.0e3], true),
+      ([0.5 / a, 0.0, 0.0], true),
+      ([1.0 / a, 0.0, 0.0], true),
+      ([1.001 / a, 0.0, 0.0], false),
+    ] {
+      let solution = { ..Solution::empty(Optimal, 0, 0), primal: point }
+      assert_eq(model.verify_solution(solution), feasible)
+      assert_eq(restored.verify_solution(solution), feasible)
+    }
+  }
+}
+
+///|
+test "checked LP rejects rounded-away independent directions and extreme exponents" {
+  let model = Model::new(Minimize)
+  let x = model.add_continuous_var("x")
+  let y = model.add_continuous_var("y")
+  let delta = 2.220446049250313e-16
+  // Independent over the input Doubles even though the determinant
+  // (1+delta)*(1-delta)-1 rounds to zero in ordinary Double arithmetic.
+  model.add_soc_constraint(
+    "thin",
+    [
+      LinearExpr::from_var(x, coeff=1.0 + delta).add_term(y, 1.0),
+      LinearExpr::from_var(x).add_term(y, 1.0 - delta),
+    ],
+    LinearExpr::zero().add_const(1.0),
+  )
+  assert_true(model.to_lp_string_checked() is Err(_))
+
+  for coeff in [1.0e-200, 1.0e-160, 1.0e160, 1.0e200] {
+    let extreme = Model::new(Minimize)
+    let x = extreme.add_continuous_var("x")
+    let y = extreme.add_continuous_var("y")
+    // Squaring the coefficient underflows or overflows in the LP QCP matrix.
+    extreme.add_soc_constraint(
+      "extreme",
+      [LinearExpr::from_var(x, coeff~).add_term(y, 1.0)],
+      LinearExpr::zero().add_const(1.0),
+    )
+    assert_true(extreme.to_lp_string_checked() is Err(_))
+  }
+}

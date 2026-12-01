@@ -119,6 +119,85 @@ fn expand_linear_expr_dense(
 }
 
 ///|
+/// Write a finite nonzero Double as its sign times an odd integer times 2^power.
+fn qcp_odd_significand(value : Double) -> (UInt64, Int32) {
+  let bits = value.reinterpret_as_uint64()
+  let exponent = ((bits >> 52) & 0x7ffUL).to_int()
+  let fraction = bits & 0x000f_ffff_ffff_ffffUL
+  let (significand, power) = if exponent == 0 {
+    (fraction, -1074)
+  } else {
+    (fraction | 0x0010_0000_0000_0000UL, exponent - 1075)
+  }
+  let zeros = significand.ctz()
+  (significand >> zeros, power + zeros)
+}
+
+///|
+fn qcp_direction_ratio(value : Double, pivot : Double) -> (Bool, UInt64, UInt64, Int32) {
+  if value == 0.0 {
+    return (false, 0UL, 1UL, 0)
+  }
+  let (numerator, numerator_power) = qcp_odd_significand(value)
+  let (denominator, denominator_power) = qcp_odd_significand(pivot)
+  let mut a = numerator
+  let mut b = denominator
+  while b != 0UL {
+    let remainder = a % b
+    a = b
+    b = remainder
+  }
+  (
+    (value < 0.0) != (pivot < 0.0),
+    numerator / a,
+    denominator / a,
+    numerator_power - denominator_power,
+  )
+}
+
+///|
+fn qcp_preserves_rank_one_direction(
+  gram : Array[Array[Double]],
+  directions : Array[Array[Double]],
+  pivot : Int32,
+  factor : Array[Double],
+) -> Bool {
+  guard directions.search_by(row => row[pivot] != 0.0) is Some(index) else { return false }
+  let reference = directions[index]
+  let ratios = reference.map(value => qcp_direction_ratio(value, reference[pivot]))
+  // Establish the original rank using exact binary ratios. Rounded cross-products
+  // can agree for distinct rows, dropping a real direction even at ordinary scales.
+  for row in directions {
+    if row[pivot] == 0.0 {
+      if row.any(value => value != 0.0) { return false }
+    } else {
+      for j in 0..<row.length() {
+        if qcp_direction_ratio(row[j], row[pivot]) != ratios[j] { return false }
+      }
+    }
+  }
+  // Cholesky rounds the reader's row even when the source is exactly rank one.
+  // Bound the relative error without an absolute floor so a coefficient that
+  // disappears while forming or factoring the Gram matrix still fails.
+  let relative_tolerance = 4.0 * 2.220446049250313e-16
+  let min_normal_double = 2.2250738585072014e-308
+  for j in 0..<reference.length() {
+    if reference[j] == 0.0 {
+      if factor[j] != 0.0 { return false }
+    } else {
+      let source_ratio = reference[j] / reference[pivot]
+      let reader_ratio = factor[j] / factor[pivot]
+      if gram[j][j] < min_normal_double || source_ratio == 0.0 || reader_ratio == 0.0 ||
+        !source_ratio.is_finite() || !reader_ratio.is_finite() ||
+        (reader_ratio / source_ratio - 1.0).abs() > relative_tolerance {
+        return false
+      }
+    }
+  }
+  true
+}
+
+///|
 /// Run the reader's pivoted factorization on the same Hessian it will see.
 /// Eliminate its pivot columns from the original affine rows as well: a
 /// remaining component is a direction the quadratic round trip would lose,
@@ -127,6 +206,9 @@ fn qcp_preserves_directions(gram : Array[Array[Double]], directions : Array[Arra
   let pivots : Array[Int32] = []
   let hessian = gram.map(row => row.map(v => 2.0 * v))
   guard psd_factor_rows(hessian, gram.length(), pivots~) is Some(factors) else { return false }
+  if pivots is [pivot] && factors is [factor] {
+    return qcp_preserves_rank_one_direction(gram, directions, pivot, factor)
+  }
   let reduced = Array::make(gram.length(), false)
   for i = 0; i < pivots.length(); i = i + 1 {
     let p = pivots[i]
