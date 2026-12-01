@@ -4,7 +4,41 @@
 /// Quadratic (MIQP / QP) models, followed by LP/MILP compatibility baselines.
 
 ///|
+fn run_disk_case() -> Unit {
+  let disk = @moonlp.build_smallest_enclosing_disk_socp()
+  let solution = disk.solve()
+  guard solution.status == @moonlp.Optimal else {
+    println("Enclosing disk solve failed: \{@debug.to_string(solution.status)}")
+    @env.exit(1)
+  }
+  guard solution.primal is [cx, cy, radius] &&
+    cx.is_finite() && cy.is_finite() && radius.is_finite() && radius >= 0.0 else {
+    println("Enclosing disk solve produced invalid coordinates or radius")
+    @env.exit(1)
+  }
+  let result = Json::object({
+    "status": Json::string("Optimal"),
+    "cx": Json::number(cx),
+    "cy": Json::number(cy),
+    "radius": Json::number(radius),
+  })
+  println(result.stringify())
+}
+
+///|
 fn main {
+  let args = @env.args()
+  if args.search("--case") is Some(index) {
+    match args[index:] {
+      ["--case", "disk"] => run_disk_case()
+      _ => {
+        println("Usage: examples [--case disk]")
+        @env.exit(2)
+      }
+    }
+    return
+  }
+
   println(
     "=== moonlp v1.1.0: Pure MoonBit SOCP / MISOCP / QCQP / MIQP Optimization Kernel ===\n",
   )

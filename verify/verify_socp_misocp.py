@@ -1,11 +1,15 @@
 """
 Independent mathematical cross-verification for moonlp v1.1.0 SOCP & MISOCP models.
 Uses SciPy SLSQP (with exact analytical Jacobians for portable convergence across SciPy versions)
-+ exact combinatorial enumeration over all binary subsets to cross-check the recorded objective
-values produced by moonlp's Nesterov-Todd Conic IPM and MISOCP Branch-and-Bound solver.
++ exact combinatorial enumeration over all binary subsets to cross-check recorded objectives.
+The enclosing disk is solved live and checked against independent geometry.
 """
 import itertools
+import json
 import math
+import subprocess
+from pathlib import Path
+
 import numpy as np
 from scipy.optimize import minimize
 
@@ -28,10 +32,45 @@ def check(label, got, expected, tol=1e-5):
     assert err <= tol, f"Mismatch on {label}: {got} vs {expected}"
 
 
+def check_disk_result(result):
+    if result["status"] != "Optimal":
+        raise AssertionError(f"Expected an optimal enclosing disk, got {result['status']}")
+
+    cx, cy, radius = (result[key] for key in ("cx", "cy", "radius"))
+    if any(type(value) not in (int, float) or not math.isfinite(value) for value in (cx, cy, radius)):
+        raise AssertionError("Enclosing disk coordinates and radius must be finite numbers")
+    if radius < 0:
+        raise AssertionError("Enclosing disk radius must be nonnegative")
+
+    points = [(0, 0), (4, 0), (2, 3.5), (1, 1), (3, 1.5), (2, 0.5)]
+    tol = 1e-6
+    max_excess = max(math.hypot(cx - px, cy - py) - radius for px, py in points)
+    if max_excess > tol:
+        raise AssertionError(f"Enclosing disk misses a point by {max_excess:.3g}")
+
+    # The first three points form an acute triangle and determine its minimum circle.
+    # Equating the squared distances to (0, 0) and (2, 3.5) at x=2 gives y=33/28.
+    np.testing.assert_allclose((cx, cy, radius), (2, 33 / 28, 65 / 28), atol=tol, rtol=0)
+
+
 def verify_smallest_enclosing_disk():
-    # Analytical circumcircle of (0,0), (4,0), (2,3.5)
-    exact_r = 16.25 / 7.0
-    check("Smallest Enclosing Disk SOCP (6 Lorentz cones)", exact_r, 2.3214285786404494, tol=1e-6)
+    output = subprocess.check_output(
+        ["moon", "run", "src/examples", "--target", "js", "--", "--case", "disk"],
+        cwd=Path(__file__).resolve().parents[1],
+        text=True,
+    )
+    result = json.loads(output)
+    check_disk_result(result)
+
+    for field in ("cx", "cy", "radius"):
+        with np.testing.assert_raises(AssertionError):
+            check_disk_result({**result, field: result[field] + 0.1})
+    with np.testing.assert_raises(AssertionError):
+        check_disk_result({**result, "status": "NumericalError"})
+    with np.testing.assert_raises(AssertionError):
+        check_disk_result({**result, "radius": math.nan})
+
+    print("[PASS] Live smallest enclosing disk matches the analytical circle and covers all six points")
 
 
 def verify_robust_portfolio_socp():
@@ -200,4 +239,4 @@ if __name__ == "__main__":
     verify_vol_capped_cardinality_misocp()
     verify_chance_constrained_socp()
     verify_rocket_socp_and_misocp()
-    print("\nALL 6 SOCP / MISOCP MODELS VERIFIED AGAINST SCIPY + EXACT COMBINATORIAL ENUMERATION!")
+    print("\nALL 6 SOCP / MISOCP MODELS VERIFIED AGAINST GEOMETRY, SCIPY OR EXACT ENUMERATION!")

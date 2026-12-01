@@ -8,9 +8,11 @@
 
 ---
 
-## 风险规划与独立验证
+## 实时示例与独立验证
 
 运行 `moon run src/risk_demo --target js -- 5` 可观察允许超限概率为 5% 时的三项产量、利润、产能残差和对偶间隙。参数也支持 1 和 10。运行 `python verify/verify_live_risk.py` 会重新调用演示并与 SciPy 独立解比较。使用 `solve_socp_with_duals()` 可取得原模型各锥的乘子，再用 `verify_socp_certificate(solution, duals)` 单独验证。
+
+运行 `moon run src/examples --target js -- --case disk` 会求解最小包围圆。成功时输出一行 JSON，`status` 为 `Optimal`，`cx` 和 `cy` 为圆心坐标，`radius` 为半径。运行 `python verify/verify_socp_misocp.py` 会实时求解该算例，核对解析圆心、半径及全部六个点的覆盖情况。无参运行 `moon run src/examples` 会展示完整算例。
 
 可导入的转换器位于 `spring1219/moonlp_interop/adapter`。检出本仓库后可通过 MoonBit 工作区依赖使用；两个 spring1219 模块在本次核查的注册表索引中均未找到。MPS 交接请调用 `@adapter.write_mps_checked(model)`。上游 0.6.0 的写出器会略去绝对值达到 `1e29` 的外侧界限，受检入口对仍属有限的此类界限返回 `Err`；内存适配可保留它们。凸 QCP 的 LP 导出会检查回读分解能否保留各二次方向，精度不足时返回 `Err`。离线锥证书按给定数值容差检查连续松弛的可行性、对偶条件和间隙。
 
@@ -45,7 +47,7 @@
 
 ---
 
-## 核心具体模型与客观对拍结果（13 个模型均经 SciPy + 全组合穷举独立验证）
+## 核心具体模型与客观对拍结果（13 个模型经解析计算、SciPy 或组合穷举验证）
 
 ### 1. 二阶锥规划（SOCP / QCQP）与混合整数二阶锥规划（MISOCP）— [benchmarks_socp.mbt](src/benchmarks_socp.mbt)
 
@@ -113,7 +115,7 @@ let rsol = rocket.solve()       // Optimal 2-burn cost = 75.203126
 
 ## 测试与工程验收
 
-本地 JS、Wasm-GC、Native 各通过严格检查、103 项测试、示例、moonopt 互通和 18 项性能基准。两份 SciPy 脚本分别通过 7 项和 6 项与记录值的比对。
+本地 JS、Wasm-GC、Native 各通过严格检查、103 项测试、示例、moonopt 互通和 18 项性能基准。两份验证脚本分别核对 7 项 QP/MIQP 和 6 项 SOCP/MISOCP 算例，最小包围圆使用实时结果，其余算例使用记录值。
 
 五份历史 MPS 正文的移除记录、替代模型验证和保留的经典数学算例出处见[第三方数据核查表](THIRD_PARTY_DATA.md)。
 
