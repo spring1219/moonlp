@@ -119,6 +119,9 @@ fn expand_linear_expr_dense(
 }
 
 ///|
+const QCP_MIN_NORMAL : Double = 2.2250738585072014e-308
+
+///|
 /// Write a finite nonzero Double as its sign times an odd integer times 2^power.
 fn qcp_odd_significand(value : Double) -> (UInt64, Int32) {
   let bits = value.reinterpret_as_uint64()
@@ -180,18 +183,38 @@ fn qcp_preserves_rank_one_direction(
   // Bound the relative error without an absolute floor so a coefficient that
   // disappears while forming or factoring the Gram matrix still fails.
   let relative_tolerance = 4.0 * 2.220446049250313e-16
-  let min_normal_double = 2.2250738585072014e-308
   for j in 0..<reference.length() {
     if reference[j] == 0.0 {
       if factor[j] != 0.0 { return false }
     } else {
       let source_ratio = reference[j] / reference[pivot]
       let reader_ratio = factor[j] / factor[pivot]
-      if gram[j][j] < min_normal_double || source_ratio == 0.0 || reader_ratio == 0.0 ||
+      if gram[j][j] < QCP_MIN_NORMAL || source_ratio == 0.0 || reader_ratio == 0.0 ||
         !source_ratio.is_finite() || !reader_ratio.is_finite() ||
         (reader_ratio / source_ratio - 1.0).abs() > relative_tolerance {
         return false
       }
+    }
+  }
+  true
+}
+
+///|
+/// Half of a one-row Gram matrix is an equivalent QCP when its RHS is halved.
+/// The reader doubles that Hessian; use the scaling only if the reader then
+/// reconstructs the original row exactly up to its sign.
+fn qcp_recovers_unscaled_row(
+  gram : Array[Array[Double]],
+  source : Array[Double],
+) -> Bool {
+  let pivots : Array[Int32] = []
+  guard psd_factor_rows(gram, source.length(), pivots~) is Some([factor]) &&
+    pivots is [pivot] else { return false }
+  let sign = if source[pivot] < 0.0 { -1.0 } else { 1.0 }
+  for j in 0..<source.length() {
+    if factor[j] != sign * source[j] ||
+      (source[j] != 0.0 && 0.5 * gram[j][j] < QCP_MIN_NORMAL) {
+      return false
     }
   }
   true
@@ -334,6 +357,16 @@ fn try_extract_qcp_from_soc(
           }
         }
       }
+    }
+    if directions is [source] && sc.norm_exprs[0].constant == 0.0 &&
+      (0.5 * rhs_out) * 2.0 == rhs_out && qcp_recovers_unscaled_row(q_mat, source) {
+      // Avoid introducing a rounded sqrt(2) in the reader for this strip.
+      for row in q_mat {
+        for j in 0..<row.length() {
+          row[j] = 0.5 * row[j]
+        }
+      }
+      rhs_out = 0.5 * rhs_out
     }
     let terms : Array[Term] = []
     for j = 0; j < n; j = j + 1 {

@@ -491,3 +491,28 @@ test "checked LP rejects rounded-away independent directions and extreme exponen
     assert_true(extreme.to_lp_string_checked() is Err(_))
   }
 }
+
+///|
+test "checked LP retains rank-one strip boundaries at large binary coordinates" {
+  let model = Model::new(Minimize)
+  let x = model.add_continuous_var("x", lb=-1.0e300)
+  let y = model.add_continuous_var("y", lb=-1.0e300)
+  model.add_soc_constraint(
+    "strip",
+    [LinearExpr::from_var(x).add_term(y, 7.0)],
+    LinearExpr::zero().add_const(1.0),
+  )
+  guard model.to_lp_string_checked() is Ok(lp) else { fail("rank-one export rejected") }
+  let restored = parse_lp(lp)
+  for power in [24, 40, 44, 48, 50] {
+    let binary_coordinate = (1L << power).to_double()
+    for y_value in [binary_coordinate, 1.125 * binary_coordinate] {
+      for (offset, feasible) in [(-2.0, false), (-1.0, true), (0.0, true), (1.0, true), (2.0, false)] {
+        let point = [-7.0 * y_value + offset, y_value]
+        let solution = { ..Solution::empty(Optimal, 0, 0), primal: point }
+        assert_eq(model.verify_solution(solution), feasible)
+        assert_eq(restored.verify_solution(solution), feasible)
+      }
+    }
+  }
+}
