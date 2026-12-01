@@ -1,5 +1,5 @@
 ///|
-/// Runnable demonstration of moonlp v1.1.0:
+/// Runnable demonstration of moonlp v1.2.0:
 /// Leads with MoonBit-ecosystem-unique Conic (SOCP / QCQP / MISOCP) and Mixed-Integer
 /// Quadratic (MIQP / QP) models, followed by LP/MILP compatibility baselines.
 
@@ -93,7 +93,7 @@ fn main {
   }
 
   println(
-    "=== moonlp v1.1.0: Pure MoonBit SOCP / MISOCP / QCQP / MIQP Optimization Kernel ===\n",
+    "=== moonlp v1.2.0: Pure MoonBit SOCP / MISOCP / QCQP / MIQP Optimization Kernel ===\n",
   )
 
   let names = ["US_Eq", "Intl_Eq", "Corp_Bond", "Gov_Bond", "REIT", "Gold"]

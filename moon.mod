@@ -1,6 +1,6 @@
 name = "spring1219/moonlp"
 
-version = "1.1.0"
+version = "1.2.0"
 
 readme = "README.md"
 

@@ -39,6 +39,8 @@
 
 ## 分发包复核
 
+本地候选 ZIP 是 `spring1219-moonlp-1.2.0.zip` 和 `spring1219-moonlp_interop-0.1.1.zip`。库外消费者单独解压互通 ZIP 以验证 `adapter`，并使用注册表的 `Freon793/moonopt@0.6.0` 或其缓存。新增实时算例复用现有合成模型的系数，核验方法见 [README](README.md#实时示例与独立验证)。
+
 在同一检出的仓库根目录执行 `moon update && moon package`，再执行 `(cd interop_moonopt && moon package)`。运行 `python verify/verify_packages.py _build/publish/*.zip` 可输出两个 ZIP 的文件清单，并核对完整许可证和历史夹具特征。历史提交仍保留原数据，本文的移除结论限于送审源码快照及由它生成的分发包。
 
 如需自行复核外部算例，请从对应收录页核对使用条件，自行取得并在仓库外解压为本地 MPS 文本（Netlib 压缩格式的展开方法见其 README）。调用 `parse_mps(text)`，连续模型用 `solve_lp`，混合整数模型用 `solve_milp_branch_and_cut`，再用 `verify_solution` 核对可行性，并与来源记录的最优值比较。

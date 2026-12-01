@@ -1,5 +1,5 @@
 """
-Independent mathematical cross-verification for moonlp v1.1.0 QP & MIQP models.
+Independent mathematical cross-verification for moonlp v1.2.0 QP & MIQP models.
 Uses NumPy and SciPy with subset enumeration for MIQP. The selected live cases
 validate the solver's decisions alongside the independent reference optimum.
 """
@@ -152,7 +152,7 @@ def verify_linear_mpc_qp():
         method="SLSQP",
         options={"ftol": 1e-14, "maxiter": 1000},
     )
-    assert res.success
+    live_cases.require(res.success, str(res.message))
     check("Constrained Linear MPC QP (N=8)", res.fun, 38.79579681548938, tol=1e-6)
 
 
@@ -172,7 +172,7 @@ def verify_svm_dual_qp():
         method="SLSQP",
         options={"ftol": 1e-14, "maxiter": 500},
     )
-    assert res.success
+    live_cases.require(res.success, str(res.message))
     check("Soft-Margin SVM Dual QP (rank-2 PSD)", res.fun, -0.09289363677146076, tol=1e-7)
 
 

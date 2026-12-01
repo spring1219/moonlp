@@ -1,5 +1,5 @@
 """
-Independent mathematical cross-verification for moonlp v1.1.0 SOCP & MISOCP models.
+Independent mathematical cross-verification for moonlp v1.2.0 SOCP & MISOCP models.
 Uses SciPy SLSQP (with exact analytical Jacobians for portable convergence across SciPy versions)
 + exact combinatorial enumeration over all binary subsets to cross-check recorded objectives.
 The enclosing disk and robust portfolio are solved live and checked independently.
@@ -34,7 +34,7 @@ def check(label, got, expected, tol=1e-5):
     err = abs(got - expected)
     status = "PASS" if err <= tol else "FAIL"
     print(f"[{status}] {label}: ref={got:.10f}, moonlp={expected:.10f}, |diff|={err:.2e}")
-    assert err <= tol, f"Mismatch on {label}: {got} vs {expected}"
+    live_cases.require(err <= tol, f"Mismatch on {label}: {got} vs {expected}")
 
 
 def check_disk_result(result):
@@ -238,7 +238,7 @@ def reference_production(z_a):
         method="SLSQP",
         options={"ftol": 1e-10, "maxiter": 500},
     )
-    assert res.success, res.message
+    live_cases.require(res.success, str(res.message))
     res.fun *= 100.0
     return res
 
@@ -283,7 +283,7 @@ def verify_rocket_socp_and_misocp():
         method="SLSQP",
         options={"ftol": 1e-10, "maxiter": 500},
     )
-    assert res.success, res.message
+    live_cases.require(res.success, str(res.message))
     check("2D Isotropic Circular-Thrust Rocket SOCP (N=4)", res.fun, 69.74245692941984, tol=1e-5)
 
     # Exact brute-force over all <=2-burn binary schedules (11 schedules)
