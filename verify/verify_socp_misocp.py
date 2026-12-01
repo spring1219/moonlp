@@ -7,11 +7,14 @@ The enclosing disk and robust portfolio are solved live and checked independentl
 import itertools
 import json
 import math
-import subprocess
-from pathlib import Path
 
 import numpy as np
 from scipy.optimize import minimize
+
+if __package__:
+    from . import live_cases
+else:
+    import live_cases
 
 MU = np.array([0.11, 0.10, 0.06, 0.035, 0.085, 0.055])
 SIGMA = np.array([
@@ -34,16 +37,12 @@ def check(label, got, expected, tol=1e-5):
     assert err <= tol, f"Mismatch on {label}: {got} vs {expected}"
 
 
-def is_finite_number(value):
-    return type(value) in (int, float) and math.isfinite(value)
-
-
 def check_disk_result(result):
     if result["status"] != "Optimal":
         raise AssertionError(f"Expected an optimal enclosing disk, got {result['status']}")
 
     cx, cy, radius = (result[key] for key in ("cx", "cy", "radius"))
-    if not all(is_finite_number(value) for value in (cx, cy, radius)):
+    if not all(live_cases.is_finite_number(value) for value in (cx, cy, radius)):
         raise AssertionError("Enclosing disk coordinates and radius must be finite numbers")
     if radius < 0:
         raise AssertionError("Enclosing disk radius must be nonnegative")
@@ -59,30 +58,12 @@ def check_disk_result(result):
     np.testing.assert_allclose((cx, cy, radius), (2, 33 / 28, 65 / 28), atol=tol, rtol=0)
 
 
-def parse_case_output(output):
-    if len(output.splitlines()) != 1:
-        raise AssertionError("Expected one line of JSON on stdout")
-    result = json.loads(output)
-    if not isinstance(result, dict):
-        raise AssertionError("Expected a JSON object on stdout")
-    return result
-
-
-def run_example_case(name):
-    output = subprocess.check_output(
-        ["moon", "run", "src/examples", "--target", "js", "--", "--case", name],
-        cwd=Path(__file__).resolve().parents[1],
-        text=True,
-    )
-    return parse_case_output(output)
-
-
 def verify_smallest_enclosing_disk():
-    result = run_example_case("disk")
+    result = live_cases.run_example_case("disk")
     check_disk_result(result)
 
     with np.testing.assert_raises(AssertionError):
-        parse_case_output(json.dumps(result) + "\n\n")
+        live_cases.parse_case_output(json.dumps(result) + "\n\n")
     for field in ("cx", "cy", "radius"):
         with np.testing.assert_raises(AssertionError):
             check_disk_result({**result, field: result[field] + 0.1})
@@ -106,10 +87,10 @@ def check_robust_portfolio_result(result, optimum):
     if result["status"] != "Optimal":
         raise AssertionError(f"Expected an optimal robust portfolio, got {result['status']}")
     values = result["weights"]
-    if not isinstance(values, list) or len(values) != len(NAMES) or not all(map(is_finite_number, values)):
+    if not isinstance(values, list) or len(values) != len(NAMES) or not all(map(live_cases.is_finite_number, values)):
         raise AssertionError("Expected six finite portfolio weights in asset order")
     risk, objective = result["risk"], result["objective"]
-    if not is_finite_number(risk) or risk < 0 or not is_finite_number(objective):
+    if not live_cases.is_finite_number(risk) or risk < 0 or not live_cases.is_finite_number(objective):
         raise AssertionError("Expected a finite nonnegative risk and finite objective")
 
     tol = 1e-6
@@ -143,7 +124,7 @@ def verify_robust_portfolio_socp():
     )
     if not res.success:
         raise AssertionError(res.message)
-    result = run_example_case("robust-portfolio")
+    result = live_cases.run_example_case("robust-portfolio")
     optimum = -res.fun
     check_robust_portfolio_result(result, optimum)
 
@@ -215,8 +196,20 @@ def verify_vol_capped_cardinality_misocp():
                 if ret > best_ret:
                     best_ret = ret
                     best_sub = ([NAMES[i] for i in idx], [round(float(v), 6) for v in res.x])
+    live_cases.require(best_sub is not None, "No feasible reference portfolio")
     print(f"    Exact Vol-Capped MISOCP subset = {list(zip(best_sub[0], best_sub[1]))}")
-    check("Volatility-Capped Cardinality MISOCP (K<=3, vol<=10.5%)", best_ret, 0.0811046240541594, tol=1e-6)
+
+    def validate(result):
+        weights = live_cases.portfolio_weights(result, with_selection=True)
+        live_cases.require(robust_portfolio_risk(weights) <= vol_cap + live_cases.FEASIBILITY_TOL, "Volatility cap")
+        return live_cases.compare_objective(result, float(MU @ weights), best_ret, tolerance=1e-6)
+
+    low_return = [0.0, 0.0, 0.5, 0.5, 0.0, 0.0]
+    live_cases.verify_live_case(
+        "vol-capped-misocp", validate, "weights", [0.0] * 6,
+        {"weights": low_return, "selected": [0, 0, 1, 1, 0, 0], "objective": float(MU @ low_return)},
+        binary_field="selected",
+    )
 
 
 def reference_production(z_a):
@@ -323,4 +316,4 @@ if __name__ == "__main__":
     verify_vol_capped_cardinality_misocp()
     verify_chance_constrained_socp()
     verify_rocket_socp_and_misocp()
-    print("\nALL 6 SOCP / MISOCP MODELS VERIFIED AGAINST GEOMETRY, SCIPY OR EXACT ENUMERATION!")
+    print("\nALL 6 SOCP / MISOCP MODELS VERIFIED (3 LIVE, 3 RECORDED)")

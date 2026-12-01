@@ -1,10 +1,9 @@
 """
 Independent mathematical cross-verification for moonlp v1.1.0 QP & MIQP models.
-Uses pure NumPy / SciPy (SLSQP + exact combinatorial subset enumeration for MIQP)
-to cross-check the recorded objective values produced by moonlp.
+Uses NumPy and SciPy with subset enumeration for MIQP. The selected live cases
+validate the solver's decisions alongside the independent reference optimum.
 """
 import itertools
-import math
 import sys
 
 try:
@@ -13,6 +12,11 @@ try:
 except ImportError:
     print("Install numpy & scipy to run QP/MIQP verification: pip install numpy scipy")
     sys.exit(1)
+
+if __package__:
+    from . import live_cases
+else:
+    import live_cases
 
 MU = np.array([0.11, 0.10, 0.06, 0.035, 0.085, 0.055])
 SIGMA = np.array([
@@ -30,12 +34,32 @@ def check(label, got, expected, tol=1e-6):
     err = abs(got - expected)
     status = "PASS" if err <= tol else "FAIL"
     print(f"[{status}] {label}: scipy={got:.12f}, moonlp={expected:.12f}, |diff|={err:.2e}")
-    assert err <= tol, f"Mismatch on {label}: {got} vs {expected}"
+    live_cases.require(err <= tol, f"Mismatch on {label}: {got} vs {expected}")
+
+
+def markowitz_objective(weights):
+    return 0.5 * float(weights @ SIGMA @ weights)
+
+
+def verify_live_markowitz(name, optimum, with_selection=False):
+    def validate(result):
+        weights = live_cases.portfolio_weights(result, with_selection=with_selection)
+        live_cases.require(float(MU @ weights) >= 0.08 - live_cases.FEASIBILITY_TOL, "Minimum portfolio return")
+        return live_cases.compare_objective(result, markowitz_objective(weights), optimum, tolerance=1e-7)
+
+    high_variance = [0.5, 0.5, 0.0, 0.0, 0.0, 0.0]
+    suboptimal = {"weights": high_variance, "objective": markowitz_objective(np.array(high_variance))}
+    if with_selection:
+        suboptimal["selected"] = [1, 1, 0, 0, 0, 0]
+    live_cases.verify_live_case(
+        name, validate, "weights", [0.0] * 6, suboptimal,
+        binary_field="selected" if with_selection else None,
+    )
 
 
 def verify_markowitz_qp():
     res = minimize(
-        lambda w: 0.5 * float(w @ SIGMA @ w),
+        markowitz_objective,
         np.ones(6) / 6.0,
         jac=lambda w: SIGMA @ w,
         bounds=[(0.0, 0.5)] * 6,
@@ -46,8 +70,8 @@ def verify_markowitz_qp():
         method="SLSQP",
         options={"ftol": 1e-14, "maxiter": 500},
     )
-    assert res.success
-    check("Markowitz 6-Asset QP (r>=8%)", res.fun, 0.004958677971393078, tol=1e-7)
+    live_cases.require(res.success, f"Markowitz reference failed: {res.message}")
+    verify_live_markowitz("markowitz-qp", res.fun)
 
 
 def verify_cardinality_miqp():
@@ -77,8 +101,9 @@ def verify_cardinality_miqp():
                     best_obj = res.fun
                     best_subset = [NAMES[i] for i in idx]
                     best_w = res.x
+    live_cases.require(best_subset is not None, "No feasible reference subset")
     print(f"    Exact MIQP subset = {list(zip(best_subset, [round(float(v), 6) for v in best_w]))}")
-    check("Cardinality-Constrained Markowitz MIQP (K<=3)", best_obj, 0.0052019200000437155, tol=1e-7)
+    verify_live_markowitz("cardinality-miqp", best_obj, with_selection=True)
 
 
 def verify_linear_mpc_qp():
@@ -177,8 +202,30 @@ def verify_unit_commitment_miqp():
         if res.success and abs(np.sum(res.x) - 140.0) < 1e-6 and res.fun < best:
             best = res.fun
             best_u = (idx, res.x)
+    live_cases.require(best_u is not None, "No feasible reference unit schedule")
     print(f"    Exact UC-MIQP units = {[(i, round(float(v), 4)) for i, v in zip(best_u[0], best_u[1])]}")
-    check("Thermal Unit Commitment MIQP (140MW+20MW)", best, 3308.3000000000166, tol=1e-5)
+
+    def cost(dispatch, on):
+        return float(a @ (dispatch * dispatch) + b @ dispatch + c @ on)
+
+    def validate(result):
+        dispatch = live_cases.finite_vector(result, "dispatch", 5)
+        on = live_cases.binary_vector(result, "on", 5)
+        tol = live_cases.FEASIBILITY_TOL
+        live_cases.require(np.all(dispatch >= p_min * on - tol), "Minimum dispatch by commitment")
+        live_cases.require(np.all(dispatch <= p_max * on + tol), "Maximum dispatch by commitment")
+        live_cases.require(abs(dispatch.sum() - 140.0) <= tol, "Power balance")
+        live_cases.require(float(p_max @ on) >= 160.0 - tol, "Spinning reserve")
+        return live_cases.compare_objective(result, cost(dispatch, on), best, tolerance=1e-5)
+
+    alternate_dispatch = [70.0, 60.0, 0.0, 0.0, 10.0]
+    alternate_on = [1, 1, 0, 0, 1]
+    live_cases.verify_live_case(
+        "unit-commitment", validate, "dispatch", [0.0] * 5,
+        {"dispatch": alternate_dispatch, "on": alternate_on,
+         "objective": cost(np.array(alternate_dispatch), np.array(alternate_on))},
+        binary_field="on",
+    )
 
 
 def verify_best_subset_ridge_miqp():
@@ -194,19 +241,39 @@ def verify_best_subset_ridge_miqp():
     ])
     y = np.array([1.62, 6.78, -5.88, -2.37, -2.31, 3.09, -4.83, 6.95])
     lam = 0.05
-    best = float("inf")
-    best_comb = None
+    big_m = 10.0
+
+    def loss(beta, design=X):
+        residual = design @ beta - y
+        return 0.5 * float(residual @ residual + lam * (beta @ beta))
+
+    zero_beta = np.zeros(5)
+    best = loss(zero_beta)
+    best_comb = ([], [])
     for k in range(1, 3):
         for comb in itertools.combinations(range(5), k):
             idx = list(comb)
             Xs = X[:, idx]
             beta = np.linalg.solve(Xs.T @ Xs + lam * np.eye(k), Xs.T @ y)
-            loss = 0.5 * float(np.sum((Xs @ beta - y) ** 2)) + 0.5 * lam * float(np.sum(beta ** 2))
-            if loss < best:
-                best = loss
+            live_cases.require(np.all(np.abs(beta) <= big_m), "Reference ridge subset exceeded coefficient bounds")
+            value = loss(beta, Xs)
+            if value < best:
+                best = value
                 best_comb = (idx, beta)
     print(f"    Exact Best-Subset Ridge support = {best_comb[0]}, beta = {[round(float(v), 6) for v in best_comb[1]]}")
-    check("L0 Best-Subset Ridge Regression MIQP (K<=2)", best, 0.23809506861601154, tol=1e-7)
+
+    def validate(result):
+        beta = live_cases.finite_vector(result, "beta", 5)
+        selected = live_cases.binary_vector(result, "selected", 5)
+        live_cases.require(selected.sum() <= 2, "Ridge feature cardinality")
+        live_cases.require(np.all(np.abs(beta) <= big_m * selected + live_cases.FEASIBILITY_TOL), "Feature and selection linkage")
+        return live_cases.compare_objective(result, loss(beta), best, tolerance=1e-7)
+
+    live_cases.verify_live_case(
+        "sparse-ridge", validate, "beta", [big_m + 1.0] * 5,
+        {"beta": zero_beta.tolist(), "selected": [0] * 5, "objective": loss(zero_beta)},
+        binary_field="selected",
+    )
 
 
 def verify_hybrid_mpc_miqp():
@@ -263,4 +330,4 @@ if __name__ == "__main__":
     verify_unit_commitment_miqp()
     verify_best_subset_ridge_miqp()
     verify_hybrid_mpc_miqp()
-    print("\nALL 7 QP/MIQP MODELS VERIFIED AGAINST SCIPY + EXACT COMBINATORIAL ENUMERATION!")
+    print("\nALL 7 QP/MIQP MODELS VERIFIED (4 LIVE, 3 RECORDED)")

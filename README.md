@@ -16,6 +16,18 @@
 
 运行 `moon run src/examples --target js -- --case robust-portfolio` 会求解稳健投资组合，风险厌恶系数为 `1.5`，单资产权重上限为 `0.5`。成功时输出一行 JSON，其中 `status` 为 `Optimal`，`weights` 依次对应 `US_Eq`、`Intl_Eq`、`Corp_Bond`、`Gov_Bond`、`REIT`、`Gold`，`risk` 和 `objective` 均为小数。验证脚本会实时核对权重约束、重算风险和目标，并与 SciPy 的独立最优值比较。
 
+`moon run src/examples --target js -- --case <算例>` 还可运行以下五个算例。成功时输出一行 JSON，含 `status`、`objective` 及下表中的决策向量。三个投资组合沿用上述六资产顺序。`selected` 和 `on` 输出求解器原始数值，Python 在解释二元决策前先检查整数性。
+
+| 算例 | 决策向量 | 独立检查 |
+| --- | --- | --- |
+| `markowitz-qp` | `weights` | 权重界限、预算、收益下限和方差目标 |
+| `cardinality-miqp` | `weights`、`selected` | 组合约束、选中与权重联动、基数和方差目标 |
+| `vol-capped-misocp` | `weights`、`selected` | 组合约束、波动率上限、基数及收益目标 |
+| `unit-commitment` | `dispatch`、`on` | 出力联动、负荷、备用和含固定项的二次成本 |
+| `sparse-ridge` | `beta`、`selected` | 稀疏联动、基数、残差和岭惩罚 |
+
+机组向量顺序为 `Coal_Base`、`CCGT_Mid`、`Gas_Flex`、`Peaker_1`、`Peaker_2`，回归向量按设计矩阵第 0 至第 4 列排列。Python 验证脚本重算可行性与目标，并与 SciPy 或穷举最优值对照。
+
 对于含二阶锥的模型，求解和离线证书会先合并线性行的重复变量，再用合并后系数的最大绝对值归一化。全零系数行使用右端的绝对值，恒等行使用尺度 1。`Solution.dual` 仍按原线性行的单位返回。`cert_tol` 对线性原始残差和乘子符号使用归一化行单位，因此 `max_primal_violation` 中的线性分量和 `max_dual_violation` 中的线性乘子符号分量都按该尺度报告。变量界限残差沿用变量单位，驻点和锥检验沿用各自的判定尺度。预处理在保留变量上收紧单变量界限时，会将内部界限乘子还原给对应用户行。界限重合时乘子可以不唯一。单变量等式固定变量时，按消元的逆序从驻点条件恢复乘子。由其他多个界限联合固定的变量仍可能缺少单独的原始行乘子。
 
 可导入的转换器位于 `spring1219/moonlp_interop/adapter`。检出本仓库后可通过 MoonBit 工作区依赖使用；两个 spring1219 模块在本次核查的注册表索引中均未找到。MPS 交接请调用 `@adapter.write_mps_checked(model)`。上游 0.6.0 的写出器会略去绝对值达到 `1e29` 的外侧界限，受检入口对仍属有限的此类界限返回 `Err`；内存适配可保留它们。凸 QCP 的 LP 导出会检查回读能否保留各二次方向。对于 `(x+7y)^2 <= 1`，导出使用等价的二进制缩放，使读取器准确恢复该方向。其余严格共线的输入可允许有限相对舍入，在约 `1e12` 等大坐标且二次方向接近相消时，舍入可能改变临界点的可行性判定。独立方向会丢失或系数超出支持精度时，导出返回 `Err`。离线锥证书按给定数值容差检查连续松弛的可行性、对偶条件和间隙。
@@ -119,7 +131,7 @@ let rsol = rocket.solve()       // Optimal 2-burn cost = 75.203126
 
 ## 测试与工程验收
 
-本地 JS、Wasm-GC、Native 各通过严格检查、111 项测试、示例、moonopt 互通和 18 项性能基准。两份验证脚本分别核对 7 项 QP/MIQP 和 6 项 SOCP/MISOCP 算例，最小包围圆和稳健投资组合使用实时结果，其余算例使用记录值。
+本地 JS、Wasm-GC、Native 各通过严格检查、111 项测试、示例、moonopt 互通和 18 项性能基准。两份独立脚本核对 13 项算例，其中 7 项实时读取 MoonBit 输出，另 6 项核对记录值。风险演示另有三档实时验证。
 
 五份历史 MPS 正文的移除记录、替代模型验证和保留的经典数学算例出处见[第三方数据核查表](THIRD_PARTY_DATA.md)。
 
@@ -164,6 +176,7 @@ moonlp/
 │   └── scale_bench/main.mbt      # 32 / 64 / 128 规模环状稀疏 LP 耗时与内存测量入口
 └── verify/
     ├── verify_live_risk.py       # 实时调用 moon run src/risk_demo 与 SciPy 在线对拍脚本
+    ├── live_cases.py             # 单行 JSON、有限向量、整数性与目标验证
     ├── verify_socp_misocp.py     # 独立 SciPy + 全组合穷举对拍脚本（6 个 SOCP/MISOCP 模型）
     └── verify_qp_miqp.py         # 独立 SciPy + 全组合穷举对拍脚本（7 个 QP/MIQP 模型）
 ```

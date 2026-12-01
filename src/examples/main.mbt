@@ -68,6 +68,12 @@ fn example_arguments() -> ArrayView[String] {
 }
 
 ///|
+fn print_case_usage() -> Unit {
+  println("Usage: examples [--case disk|robust-portfolio|markowitz-qp|cardinality-miqp|vol-capped-misocp|unit-commitment|sparse-ridge]")
+  @env.exit(2)
+}
+
+///|
 fn main {
   match example_arguments() {
     [] => ()
@@ -79,10 +85,11 @@ fn main {
       run_robust_portfolio_case()
       return
     }
-    _ => {
-      println("Usage: examples [--case disk|robust-portfolio]")
-      @env.exit(2)
+    ["--case", name] => {
+      if !run_live_optimization_case(name) { print_case_usage() }
+      return
     }
+    _ => print_case_usage()
   }
 
   println(
