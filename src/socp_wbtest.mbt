@@ -629,3 +629,35 @@ test "SOCP normalization handles fixed variables, canceled rows, and nonfinite a
   let oversized = { ..fake, primal: [0.0], dual: [7.0e307, 7.0e307] }
   assert_false(stationarity_overflow.verify_socp_certificate(oversized, [[0.0, 0.0]]).certified_optimal)
 }
+
+///|
+test "active singleton SOCP rows retain original multipliers after bound presolve" {
+  let cases = [
+    (Maximize, 1.0, Le, 1.0),
+    (Minimize, 1.0, Ge, 1.0),
+    (Minimize, -1.0, Le, -1.0),
+    (Maximize, -1.0, Ge, -1.0),
+  ]
+  for (sense, sign, relation, multiplier) in cases {
+    for scale in [1.0e-9, 1.0, 1.0e9] {
+      let model = Model::new(sense)
+      let x = model.add_continuous_var("x", ub=3.0, obj=1.0)
+      model.add_constraint("active", [{ var_id: x, coeff: sign * scale }], relation, sign * scale)
+      model.add_soc_constraint("inactive", [LinearExpr::from_var(x)], LinearExpr::zero().add_const(2.0))
+      let (solution, cones) = model.solve_socp_with_duals()
+      assert_eq(solution.status, Optimal)
+      assert_approx(solution.primal[0], 1.0, 1.0e-6)
+      assert_approx(solution.dual[0] * scale, multiplier, 1.0e-6)
+      assert_true(model.verify_socp_certificate(solution, cones).certified_optimal)
+    }
+  }
+
+  let overlapping = Model::new(Maximize)
+  let x = overlapping.add_continuous_var("x", ub=1.0, obj=1.0)
+  overlapping.add_constraint("duplicated upper bound", [{ var_id: x, coeff: 1.0e9 }], Le, 1.0e9)
+  overlapping.add_soc_constraint("inactive", [LinearExpr::from_var(x)], LinearExpr::zero().add_const(2.0))
+  let (solution, cones) = overlapping.solve_socp_with_duals()
+  assert_eq(solution.status, Optimal)
+  assert_approx(solution.primal[0], 1.0, 1.0e-6)
+  assert_true(overlapping.verify_socp_certificate(solution, cones).certified_optimal)
+}

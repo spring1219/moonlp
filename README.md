@@ -16,7 +16,7 @@
 
 运行 `moon run src/examples --target js -- --case robust-portfolio` 会求解稳健投资组合，风险厌恶系数为 `1.5`，单资产权重上限为 `0.5`。成功时输出一行 JSON，其中 `status` 为 `Optimal`，`weights` 依次对应 `US_Eq`、`Intl_Eq`、`Corp_Bond`、`Gov_Bond`、`REIT`、`Gold`，`risk` 和 `objective` 均为小数。验证脚本会实时核对权重约束、重算风险和目标，并与 SciPy 的独立最优值比较。
 
-对于含二阶锥的模型，求解和离线证书会先合并线性行的重复变量，再用合并后系数的最大绝对值归一化。全零系数行使用右端的绝对值，恒等行使用尺度 1。`Solution.dual` 仍按原线性行的单位返回。`cert_tol` 对线性原始残差和乘子符号使用归一化行单位，因此 `max_primal_violation` 中的线性分量和 `max_dual_violation` 中的线性乘子符号分量都按该尺度报告。变量界限残差沿用变量单位，驻点和锥检验沿用各自的判定尺度。
+对于含二阶锥的模型，求解和离线证书会先合并线性行的重复变量，再用合并后系数的最大绝对值归一化。全零系数行使用右端的绝对值，恒等行使用尺度 1。`Solution.dual` 仍按原线性行的单位返回。`cert_tol` 对线性原始残差和乘子符号使用归一化行单位，因此 `max_primal_violation` 中的线性分量和 `max_dual_violation` 中的线性乘子符号分量都按该尺度报告。变量界限残差沿用变量单位，驻点和锥检验沿用各自的判定尺度。预处理在保留变量上收紧单变量界限时，会将内部界限乘子还原给对应用户行。界限重合时乘子可以不唯一。变量若由预处理直接固定并消元，仍可能没有独立的原始行乘子。
 
 可导入的转换器位于 `spring1219/moonlp_interop/adapter`。检出本仓库后可通过 MoonBit 工作区依赖使用；两个 spring1219 模块在本次核查的注册表索引中均未找到。MPS 交接请调用 `@adapter.write_mps_checked(model)`。上游 0.6.0 的写出器会略去绝对值达到 `1e29` 的外侧界限，受检入口对仍属有限的此类界限返回 `Err`；内存适配可保留它们。凸 QCP 的 LP 导出会检查回读能否保留各二次方向。对于 `(x+7y)^2 <= 1`，导出使用等价的二进制缩放，使读取器准确恢复该方向。其余严格共线的输入可允许有限相对舍入，在约 `1e12` 等大坐标且二次方向接近相消时，舍入可能改变临界点的可行性判定。独立方向会丢失或系数超出支持精度时，导出返回 `Err`。离线锥证书按给定数值容差检查连续松弛的可行性、对偶条件和间隙。
 
@@ -119,12 +119,12 @@ let rsol = rocket.solve()       // Optimal 2-burn cost = 75.203126
 
 ## 测试与工程验收
 
-本地 JS、Wasm-GC、Native 各通过严格检查、109 项测试、示例、moonopt 互通和 18 项性能基准。两份验证脚本分别核对 7 项 QP/MIQP 和 6 项 SOCP/MISOCP 算例，最小包围圆和稳健投资组合使用实时结果，其余算例使用记录值。
+本地 JS、Wasm-GC、Native 各通过严格检查、110 项测试、示例、moonopt 互通和 18 项性能基准。两份验证脚本分别核对 7 项 QP/MIQP 和 6 项 SOCP/MISOCP 算例，最小包围圆和稳健投资组合使用实时结果，其余算例使用记录值。
 
 五份历史 MPS 正文的移除记录、替代模型验证和保留的经典数学算例出处见[第三方数据核查表](THIRD_PARTY_DATA.md)。
 
 - **`Freon793/moonopt@0.6.0` 实时互通与原地扩展测试（5 项，`interop_moonopt/`）**：`from_moonopt()` 内存转换和带界限检查的 MPS 交接（`write_mps_checked`）等价校验、生产规划 LP 原地扩展 95% 机会约束 SOCP、投资组合线性基线原地扩展波动率上限 MISOCP、`moonopt` 拒绝 `.qps QUADOBJ` 与无法求解 CPLEX QCP `.lp` 边界校验、`moonopt` MILP 原地扩展二次热耗 MIQP 验证。
-- **SOCP / 旋转二阶锥 / QCQP / MISOCP 引擎（24 项专项测试）**：最小包围圆 + 独立锥 KKT 认证、`add_quad_constraint` 自动二阶锥提升与非凸拦截、分离二阶锥 Conic Farkas 不可行证明、椭球鲁棒投资组合 SOCP、波动率硬上限基数约束 MISOCP、95% 高斯机会约束规划 SOCP、2D 圆推力火箭制导 SOCP & 2 次点火 MISOCP、旋转二阶锥双曲几何均值（`add_rotated_soc_constraint`）、二次目标+二阶锥真实 Wolfe-Conic 强对偶认证（`gap=2.02e-6`）、CPLEX QCP `.lp` 解析与格式往返（限可表示的模型） + 一般二阶锥与低于回读精度极细椭圆导出显式拒收（`to_lp_string_checked` / `to_mps_string_checked`）、大半径有界锥（`||(x,y)||_2 <= 1e10`）与 `1e-6` 缩放小圆盘稳定求解、以及离线分离式锥证书校验与篡改反例（`solve_socp_with_duals` / `verify_socp_certificate`）。
+- **SOCP / 旋转二阶锥 / QCQP / MISOCP 引擎（25 项专项测试）**：最小包围圆 + 独立锥 KKT 认证、`add_quad_constraint` 自动二阶锥提升与非凸拦截、分离二阶锥 Conic Farkas 不可行证明、椭球鲁棒投资组合 SOCP、波动率硬上限基数约束 MISOCP、95% 高斯机会约束规划 SOCP、2D 圆推力火箭制导 SOCP & 2 次点火 MISOCP、旋转二阶锥双曲几何均值（`add_rotated_soc_constraint`）、二次目标+二阶锥真实 Wolfe-Conic 强对偶认证（`gap=2.02e-6`）、CPLEX QCP `.lp` 解析与格式往返（限可表示的模型） + 一般二阶锥与低于回读精度极细椭圆导出显式拒收（`to_lp_string_checked` / `to_mps_string_checked`）、大半径有界锥（`||(x,y)||_2 <= 1e10`）与 `1e-6` 缩放小圆盘稳定求解、以及离线分离式锥证书校验与篡改反例（`solve_socp_with_duals` / `verify_socp_certificate`）。
 - **QP / MIQP 引擎（13 项专项测试）**：解析 2D 凸 QP、凹目标最大化与弱有效约束退化、纯等式快速路径、非凸/不可行/无界拦截、Markowitz 有效前沿、基数约束选股 MIQP、8 步饱和 MPC、秩 2 半正定 SVM 对偶、单纯形最小二乘与 `.lp`/`.qps` `QUADOBJ` 往返、纯整数二次追踪 MIQP、电力机组组合 UC-MIQP、$L_0$ 稀疏岭回归 MIQP、推力死区混杂 MPC MIQP。
 - **LP / MILP 兼容基线**覆盖自建 MPS 车间与配送模型、固定种子稀疏模型、RANGES 区间产能、整数排班、GMI 割平面及 Ruiz 缩放。
 
@@ -150,7 +150,7 @@ moonlp/
 │   ├── socp.mbt                  # Nesterov-Todd 自缩放 Mehrotra 二阶锥内点法 + 离线 Conic KKT 证明器
 │   ├── misocp.mbt                # Best-Bound Branch-and-Bound MISOCP / MIQCQP 引擎
 │   ├── benchmarks_socp.mbt       # 6 个 SOCP / QCQP / MISOCP 真实模型（鲁棒组合/波动率MISOCP/机会约束/圆推力火箭/最小包围圆）
-│   ├── socp_wbtest.mbt           # 24 项 SOCP / QCQP / MISOCP / QCP 往返、缩放与离线证书专项测试
+│   ├── socp_wbtest.mbt           # 25 项 SOCP / QCQP / MISOCP / QCP 往返、缩放与离线证书专项测试
 │   ├── qp.mbt / miqp.mbt         # 尺度归一化 Mehrotra 凸 QP 内核 & Best-Bound MIQP 引擎
 │   ├── benchmarks_qp.mbt         # 8 个 QP / MIQP 模型（含 UC-MIQP、L0 岭回归、死区 MPC、Markowitz MIQP）
 │   ├── qp_wbtest.mbt             # 13 项 QP / MIQP 与 .qps/.lp 格式往返测试

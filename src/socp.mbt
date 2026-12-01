@@ -418,6 +418,9 @@ fn solve_socp_normalized(
   //    when B&B fixes binary indicator z_i = 0 forcing 0 <= w_i <= 0!)
   let eff_lb = Array::make(n_orig, 0.0)
   let eff_ub = Array::make(n_orig, 0.0)
+  let lb_source = Array::make(n_orig, -1)
+  let ub_source = Array::make(n_orig, -1)
+  let bound_row_coeff = Array::make(m_user, 0.0)
   let fixed_val = Array::make(n_orig, 0.0)
   let is_fixed = Array::make(n_orig, false)
 
@@ -493,17 +496,15 @@ fn solve_socp_normalized(
               Eq => Eq
             }
           }
-          match eff_rel {
-            Le => if bval < eff_ub[s_var] { eff_ub[s_var] = bval }
-            Ge => if bval > eff_lb[s_var] { eff_lb[s_var] = bval }
-            Eq => {
-              if bval > eff_lb[s_var] {
-                eff_lb[s_var] = bval
-              }
-              if bval < eff_ub[s_var] {
-                eff_ub[s_var] = bval
-              }
-            }
+          if (eff_rel == Le || eff_rel == Eq) && bval < eff_ub[s_var] {
+            eff_ub[s_var] = bval
+            ub_source[s_var] = i
+            bound_row_coeff[i] = s_coeff
+          }
+          if (eff_rel == Ge || eff_rel == Eq) && bval > eff_lb[s_var] {
+            eff_lb[s_var] = bval
+            lb_source[s_var] = i
+            bound_row_coeff[i] = s_coeff
           }
           if eff_lb[s_var] > eff_ub[s_var] + config.tol {
             return (Solution::empty(Infeasible, 0, 1), [])
@@ -719,7 +720,7 @@ fn solve_socp_normalized(
   let g_rows : Array[Array[Double]] = []
   let h_rhs : Array[Double] = []
   let ineq_user_idx : Array[Int32] = []
-  let ineq_user_sign : Array[Double] = []
+  let ineq_user_factor : Array[Double] = []
 
   for i = 0; i < m_user; i = i + 1 {
     if skip_row[i] {
@@ -769,7 +770,7 @@ fn solve_socp_normalized(
         g_rows.push(coeffs)
         h_rhs.push(rhs)
         ineq_user_idx.push(i)
-        ineq_user_sign.push(-1.0)
+        ineq_user_factor.push(-1.0)
       }
       Ge => {
         for a = 0; a < n; a = a + 1 {
@@ -778,7 +779,7 @@ fn solve_socp_normalized(
         g_rows.push(coeffs)
         h_rhs.push(-rhs)
         ineq_user_idx.push(i)
-        ineq_user_sign.push(1.0)
+        ineq_user_factor.push(1.0)
       }
     }
   }
@@ -791,16 +792,19 @@ fn solve_socp_normalized(
       row[a] = -1.0
       g_rows.push(row)
       h_rhs.push(-eff_lb[orig_j])
-      ineq_user_idx.push(-1)
-      ineq_user_sign.push(0.0)
+      let source = lb_source[orig_j]
+      ineq_user_idx.push(source)
+      // A lower-bound multiplier contributes +z to A^T*y in minimization convention.
+      ineq_user_factor.push(if source < 0 { 0.0 } else { 1.0 / bound_row_coeff[source] })
     }
     if eff_ub[orig_j] < inf_threshold {
       let row = Array::make(n, 0.0)
       row[a] = 1.0
       g_rows.push(row)
       h_rhs.push(eff_ub[orig_j])
-      ineq_user_idx.push(-1)
-      ineq_user_sign.push(0.0)
+      let source = ub_source[orig_j]
+      ineq_user_idx.push(source)
+      ineq_user_factor.push(if source < 0 { 0.0 } else { -1.0 / bound_row_coeff[source] })
     }
   }
 
@@ -834,7 +838,7 @@ fn solve_socp_normalized(
       g_rows.push(r0)
       h_rhs.push(h0)
       ineq_user_idx.push(-1)
-      ineq_user_sign.push(0.0)
+      ineq_user_factor.push(0.0)
     }
   }
   let m_lin = g_rows.length()
@@ -1531,8 +1535,8 @@ fn solve_socp_normalized(
   for i = 0; i < m_lin; i = i + 1 {
     let ui = ineq_user_idx[i]
     if ui >= 0 {
-      let val = ineq_user_sign[i] * z[i] * sense_sign
-      dual[ui] = if val.abs() < 1.0e-15 { 0.0 } else { val }
+      let val = ineq_user_factor[i] * z[i] * sense_sign
+      dual[ui] = dual[ui] + (if val.abs() < 1.0e-15 { 0.0 } else { val })
     }
   }
 
