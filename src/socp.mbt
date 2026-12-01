@@ -327,6 +327,48 @@ fn conic_strictly_interior(
 }
 
 ///|
+/// Combine duplicate columns before determining the scale of a linear row.
+fn normalized_socp_row(row : Constraint, num_vars : Int32) -> (Constraint, Double)? {
+  if !is_finite_double(row.rhs) { return None }
+  let positions : Map[Int32, Int32] = Map([])
+  let combined : Array[Term] = []
+  for term in row.terms {
+    let index = term.var_id.index
+    if index < 0 || index >= num_vars || !is_finite_double(term.coeff) { return None }
+    match positions.get(index) {
+      Some(position) => {
+        let coeff = combined[position].coeff + term.coeff
+        if !is_finite_double(coeff) { return None }
+        combined[position] = { ..term, coeff }
+      }
+      None => {
+        positions[index] = combined.length()
+        combined.push(term)
+      }
+    }
+  }
+  let mut scale = 0.0
+  for term in combined {
+    scale = @cmp.maximum(scale, term.coeff.abs())
+  }
+  if scale == 0.0 {
+    scale = if row.rhs == 0.0 { 1.0 } else { row.rhs.abs() }
+  }
+
+  let terms : Array[Term] = []
+  for term in combined {
+    if term.coeff != 0.0 {
+      let coeff = term.coeff / scale
+      if coeff == 0.0 { return None }
+      terms.push({ ..term, coeff })
+    }
+  }
+  let rhs = row.rhs / scale
+  if !is_finite_double(rhs) || (row.rhs != 0.0 && rhs == 0.0) { return None }
+  Some(({ ..row, terms, rhs }, scale))
+}
+
+///|
 /// Core Nesterov-Todd Primal-Dual IPM solver returning both Solution and optional
 /// full conic dual/certificate data.
 fn solve_socp_internal(
@@ -340,7 +382,30 @@ fn solve_socp_internal(
       return (solve_lp(model, config~), [])
     }
   }
+  let normalized_rows : Array[Constraint] = []
+  let scales : Array[Double] = []
+  for row in model.constraints {
+    guard normalized_socp_row(row, model.vars.length()) is Some((normalized, scale)) else {
+      return (Solution::empty(NumericalError, 0, 1), [])
+    }
+    normalized_rows.push(normalized)
+    scales.push(scale)
+  }
 
+  let (sol, soc_duals) = solve_socp_normalized({ ..model, constraints: normalized_rows }, config)
+  if sol.status != Optimal { return (sol, soc_duals) }
+  let dual = sol.dual.mapi((i, y) => y / scales[i])
+  if dual.any(y => !is_finite_double(y)) {
+    return (Solution::empty(NumericalError, sol.iterations, 1), [])
+  }
+  ({ ..sol, dual }, soc_duals)
+}
+
+///|
+fn solve_socp_normalized(
+  model : Model,
+  config : SolverConfig,
+) -> (Solution, Array[Array[Double]]) {
   let n_orig = model.vars.length()
   let m_user = model.constraints.length()
   let n_soc = model.soc_constraints.length()
@@ -358,7 +423,7 @@ fn solve_socp_internal(
 
   for j = 0; j < n_orig; j = j + 1 {
     let v = model.vars[j]
-    if !is_finite_double(v.obj) ||
+    if !is_finite_double(v.obj) || v.lb.is_nan() || v.ub.is_nan() ||
       (v.lb > -inf_threshold && !is_finite_double(v.lb)) ||
       (v.ub < inf_threshold && !is_finite_double(v.ub)) {
       return (Solution::empty(NumericalError, 0, 1), [])
@@ -1586,6 +1651,8 @@ pub fn Model::solve_socp_with_duals(self : Model, config~ : SolverConfig = Solve
 
 ///|
 /// Verify a supplied primal/dual witness without running the optimizer.
+/// Linear multipliers are supplied in original model units. Linear row
+/// violations and multiplier signs are checked in normalized row units.
 pub fn Model::verify_socp_certificate(self : Model, sol : Solution, soc_duals : Array[Array[Double]], cert_tol~ : Double = 1.0e-5) -> SocpCertificate {
   let invalid : SocpCertificate = {
     primal_feasible: false,
@@ -1612,8 +1679,9 @@ pub fn Model::verify_socp_certificate(self : Model, sol : Solution, soc_duals : 
     for v in soc_duals[k] { if !is_finite_double(v) { return invalid } }
   }
   let objective = self.eval_objective(sol.primal)
+  let objective_error = (objective - sol.objective).abs()
   if !is_finite_double(sol.objective) || !is_finite_double(objective) ||
-    (objective - sol.objective).abs() > cert_tol * (1.0 + objective.abs()) {
+    !is_finite_double(objective_error) || objective_error > cert_tol * (1.0 + objective.abs()) {
     return invalid
   }
   if !self.has_soc_constraints() {
@@ -1680,6 +1748,7 @@ pub fn Model::verify_socp_certificate(self : Model, sol : Solution, soc_duals : 
   for j = 0; j < n; j = j + 1 {
     let x = sol.primal[j]
     let v = self.vars[j]
+    if v.lb.is_nan() || v.ub.is_nan() { return invalid }
     if x < v.lb && v.lb - x > max_pv {
       max_pv = v.lb - x
     }
@@ -1693,16 +1762,18 @@ pub fn Model::verify_socp_certificate(self : Model, sol : Solution, soc_duals : 
   let mut dual_ok = true
   let mut max_dv = 0.0
   for i = 0; i < m; i = i + 1 {
-    let c = self.constraints[i]
-    let y_user = sol.dual[i]
-    let y_min = sense_sign * y_user
+    guard normalized_socp_row(self.constraints[i], n) is Some((c, row_scale)) else {
+      return invalid
+    }
+    let y_min = sense_sign * sol.dual[i] * row_scale
+    if !is_finite_double(y_min) { return invalid }
     let mut lhs = 0.0
     for k = 0; k < c.terms.length(); k = k + 1 {
       let t = c.terms[k]
       lhs = lhs + t.coeff * sol.primal[t.var_id.index]
       at_y[t.var_id.index] = at_y[t.var_id.index] + t.coeff * y_min
+      if !is_finite_double(lhs) || !is_finite_double(at_y[t.var_id.index]) { return invalid }
     }
-    if !is_finite_double(lhs) || !is_finite_double(c.rhs) { return invalid }
     let viol = match c.relation {
       Le => if lhs > c.rhs { lhs - c.rhs } else { 0.0 }
       Ge => if lhs < c.rhs { c.rhs - lhs } else { 0.0 }
@@ -1717,6 +1788,7 @@ pub fn Model::verify_socp_certificate(self : Model, sol : Solution, soc_duals : 
       Eq => ()
     }
     dual_min_obj = dual_min_obj + y_min * c.rhs
+    if !is_finite_double(dual_min_obj) { return invalid }
   }
 
   dual_ok = max_dv <= cert_tol
@@ -1730,13 +1802,16 @@ pub fn Model::verify_socp_certificate(self : Model, sol : Solution, soc_duals : 
     let zk = soc_duals[k]
     let dim = 1 + sc.norm_exprs.length()
 
-    max_cv = @cmp.maximum(max_cv, sc.primal_violation(sol.primal))
+    let cone_violation = sc.primal_violation(sol.primal)
+    if cone_violation >= 1.0e300 { return invalid }
+    max_cv = @cmp.maximum(max_cv, cone_violation)
 
     // Dual Lorentz cone membership: z_k[0] >= ||z_k[1..dim-1]||_2
     let mut z_tail = 0.0
     for j = 1; j < dim; j = j + 1 { z_tail = @math.hypot(z_tail, zk[j]) }
     if !is_finite_double(z_tail) { return invalid }
     let z_viol = z_tail - zk[0]
+    if !is_finite_double(z_viol) { return invalid }
     if z_viol > cert_tol * @cmp.maximum(zk[0].abs(), z_tail) { dual_ok = false }
     if z_viol > max_dv {
       max_dv = z_viol
@@ -1790,7 +1865,7 @@ pub fn Model::verify_socp_certificate(self : Model, sol : Solution, soc_duals : 
   let dual_variable_obj = dual_min_obj * sense_sign
   let d_obj = self.obj_constant + dual_variable_obj
   let gap = (primal_variable_obj - dual_variable_obj).abs()
-  if !is_finite_double(d_obj) || !is_finite_double(gap) { return invalid }
+  if !is_finite_double(d_obj) || !is_finite_double(gap) || !is_finite_double(max_pv) { return invalid }
   let scale = 1.0 + @cmp.maximum(primal_variable_obj.abs(), dual_variable_obj.abs())
   let p_ok = max_pv <= cert_tol && max_cv <= cert_tol
   let gap_ok = gap <= cert_tol * scale

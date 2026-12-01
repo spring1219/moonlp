@@ -516,3 +516,116 @@ test "checked LP retains rank-one strip boundaries at large binary coordinates" 
     }
   }
 }
+
+///|
+test "scaled SOCP linear rows retain their optimum and original-unit multipliers" {
+  for relation in [Le, Ge, Eq] {
+    for scale in [1.0e-9, 1.0, 1.0e9] {
+      let minimize = relation == Ge
+      let model = Model::new(if minimize { Minimize } else { Maximize })
+      let x = model.add_continuous_var("x", ub=2.0, obj=1.0)
+      let y = model.add_continuous_var("y", ub=2.0, obj=if minimize { 2.0 } else { 0.0 })
+      model.add_constraint(
+        "active",
+        [{ var_id: x, coeff: scale }, { var_id: y, coeff: scale }],
+        relation,
+        scale,
+      )
+      model.add_soc_constraint(
+        "inactive",
+        [LinearExpr::from_var(x).add_term(y, -1.0)],
+        LinearExpr::zero().add_const(2.0),
+      )
+
+      let (solution, cones) = model.solve_socp_with_duals()
+      assert_eq(solution.status, Optimal)
+      assert_approx(solution.objective, 1.0, 1.0e-6)
+      assert_approx(solution.primal[0], 1.0, 1.0e-6)
+      assert_approx(solution.primal[1], 0.0, 1.0e-6)
+      assert_approx(solution.dual[0] * scale, 1.0, 1.0e-6)
+      assert_true(model.verify_socp_certificate(solution, cones).certified_optimal)
+
+      let missing_multiplier = { ..solution, dual: [0.0] }
+      let rejected = model.verify_socp_certificate(missing_multiplier, cones)
+      assert_true(rejected.primal_feasible)
+      assert_false(rejected.dual_conic_feasible)
+      assert_false(rejected.certified_optimal)
+    }
+  }
+}
+
+///|
+test "SOCP certificate rejects scaled primal and dual forgeries" {
+  let small = Model::new(Minimize)
+  let x = small.add_continuous_var("x", ub=3.0)
+  small.add_constraint(
+    "cap after duplicate cancellation",
+    [
+      { var_id: x, coeff: 1.0e9 },
+      { var_id: x, coeff: -1.0e9 },
+      { var_id: x, coeff: 1.0e-9 },
+    ],
+    Le,
+    1.0e-9,
+  )
+  small.add_soc_constraint("inactive", [LinearExpr::from_var(x)], LinearExpr::zero().add_const(3.0))
+  let infeasible = { ..Solution::empty(Optimal, 0, 0), primal: [2.0], dual: [0.0] }
+  let small_cert = small.verify_socp_certificate(infeasible, [[0.0, 0.0]])
+  assert_false(small_cert.certified_optimal)
+  assert_approx(small_cert.max_primal_violation, 1.0, 1.0e-12)
+
+  for scale in [1.0e-9, 1.0, 1.0e9] {
+    let signs = Model::new(Minimize)
+    let x = signs.add_continuous_var("x", ub=3.0)
+    signs.add_constraint("le", [{ var_id: x, coeff: scale }], Le, scale)
+    signs.add_constraint("eq", [{ var_id: x, coeff: scale }], Eq, scale)
+    signs.add_soc_constraint("inactive", [LinearExpr::from_var(x)], LinearExpr::zero().add_const(3.0))
+    // These two multipliers cancel in the objective and stationarity. The signs still matter.
+    let wrong_sign = { ..Solution::empty(Optimal, 0, 0), primal: [1.0], dual: [1.0 / scale, -1.0 / scale] }
+    let signs_cert = signs.verify_socp_certificate(wrong_sign, [[0.0, 0.0]])
+    assert_true(signs_cert.primal_feasible)
+    assert_false(signs_cert.dual_conic_feasible)
+    assert_approx(signs_cert.max_dual_violation, 1.0, 1.0e-12)
+    assert_approx(signs_cert.duality_gap, 0.0, 1.0e-12)
+  }
+}
+
+///|
+test "SOCP normalization handles fixed variables, canceled rows, and nonfinite arithmetic" {
+  for (coeff, rhs) in [(1.0e-9, 1.0e-9), (0.0, -1.0e-9)] {
+    let model = Model::new(Minimize)
+    let x = model.add_continuous_var("x", lb=2.0, ub=2.0)
+    model.add_constraint("infeasible", [{ var_id: x, coeff }], Le, rhs)
+    model.add_soc_constraint("inactive", [LinearExpr::from_var(x)], LinearExpr::zero().add_const(3.0))
+    assert_eq(model.solve().status, Infeasible)
+    let fake = { ..Solution::empty(Optimal, 0, 0), primal: [2.0], dual: [0.0] }
+    assert_false(model.verify_socp_certificate(fake, [[0.0, 0.0]]).certified_optimal)
+  }
+
+  let canceled = Model::new(Minimize)
+  let x = canceled.add_continuous_var("x", lb=2.0, ub=2.0)
+  canceled.add_constraint("identity", [{ var_id: x, coeff: 3.0 }, { var_id: x, coeff: -3.0 }], Eq, 0.0)
+  canceled.add_soc_constraint("inactive", [LinearExpr::from_var(x)], LinearExpr::zero().add_const(3.0))
+  let (fixed, cones) = canceled.solve_socp_with_duals()
+  assert_eq(fixed.status, Optimal)
+  assert_true(canceled.verify_socp_certificate(fixed, cones).certified_optimal)
+
+  let invalid = Model::new(Minimize)
+  let x = invalid.add_continuous_var("x", ub=3.0)
+  invalid.add_constraint("overflow", [{ var_id: x, coeff: 1.0e200 }], Le, 1.0e200)
+  invalid.add_soc_constraint("inactive", [LinearExpr::from_var(x)], LinearExpr::zero().add_const(3.0))
+  let fake = { ..Solution::empty(Optimal, 0, 0), primal: [1.0], dual: [1.0e200] }
+  assert_false(invalid.verify_socp_certificate(fake, [[0.0, 0.0]]).certified_optimal)
+  let nonfinite = { ..fake, dual: [0.0 / 0.0] }
+  assert_false(invalid.verify_socp_certificate(nonfinite, [[0.0, 0.0]]).certified_optimal)
+  invalid.add_constraint("bad RHS", [], Eq, 0.0 / 0.0)
+  assert_eq(invalid.solve().status, NumericalError)
+
+  let stationarity_overflow = Model::new(Minimize)
+  let x = stationarity_overflow.add_continuous_var("x", ub=3.0)
+  stationarity_overflow.add_constraint("left", [{ var_id: x, coeff: 1.0 }], Eq, 0.0)
+  stationarity_overflow.add_constraint("right", [{ var_id: x, coeff: 1.0 }], Eq, 0.0)
+  stationarity_overflow.add_soc_constraint("inactive", [LinearExpr::from_var(x)], LinearExpr::zero().add_const(3.0))
+  let oversized = { ..fake, primal: [0.0], dual: [7.0e307, 7.0e307] }
+  assert_false(stationarity_overflow.verify_socp_certificate(oversized, [[0.0, 0.0]]).certified_optimal)
+}
