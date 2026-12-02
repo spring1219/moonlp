@@ -197,7 +197,8 @@ python verify/verify_package_consumer.py \
 - **`Freon793/moonopt@0.6.0` 实时互通与原地扩展测试（5 项，`interop_moonopt/`）**：`from_moonopt()` 内存转换和带界限检查的 MPS 交接（`write_mps_checked`）等价校验、生产规划 LP 原地扩展 95% 机会约束 SOCP、投资组合线性基线原地扩展波动率上限 MISOCP、`moonopt` 拒绝 `.qps QUADOBJ` 与无法求解 CPLEX QCP `.lp` 边界校验、`moonopt` MILP 原地扩展二次热耗 MIQP 验证。
 - **SOCP / 旋转二阶锥 / QCQP / MISOCP 引擎（26 项专项测试）**：最小包围圆 + 独立锥 KKT 认证、`add_quad_constraint` 自动二阶锥提升与非凸拦截、分离二阶锥 Conic Farkas 不可行证明、椭球鲁棒投资组合 SOCP、波动率硬上限基数约束 MISOCP、95% 高斯机会约束规划 SOCP、2D 圆推力火箭制导 SOCP & 2 次点火 MISOCP、旋转二阶锥双曲几何均值（`add_rotated_soc_constraint`）、二次目标+二阶锥真实 Wolfe-Conic 强对偶认证（`gap=2.02e-6`）、CPLEX QCP `.lp` 解析与格式往返（限可表示的模型） + 一般二阶锥与低于回读精度极细椭圆导出显式拒收（`to_lp_string_checked` / `to_mps_string_checked`）、大半径有界锥（`||(x,y)||_2 <= 1e10`）与 `1e-6` 缩放小圆盘稳定求解、以及离线分离式锥证书校验与篡改反例（`solve_socp_with_duals` / `verify_socp_certificate`）。
 - **QP / MIQP 引擎（13 项专项测试）**：解析 2D 凸 QP、凹目标最大化与弱有效约束退化、纯等式快速路径、非凸/不可行/无界拦截、Markowitz 有效前沿、基数约束选股 MIQP、8 步饱和 MPC、秩 2 半正定 SVM 对偶、单纯形最小二乘与 `.lp`/`.qps` `QUADOBJ` 往返、纯整数二次追踪 MIQP、电力机组组合 UC-MIQP、$L_0$ 稀疏岭回归 MIQP、推力死区混杂 MPC MIQP。
-- **LP / MILP 兼容基线**覆盖自建 MPS 车间与配送模型、固定种子稀疏模型、RANGES 区间产能、整数排班、GMI 割平面及 Ruiz 缩放。
+- **LP / MILP 兼容基线（67 项）**覆盖自建 MPS 车间与配送模型、固定种子稀疏模型、RANGES 区间产能、整数排班、GMI 割平面及 Ruiz 缩放。
+- **线性行尺度与证书适用范围（5 项）**覆盖 LP/QP 解析最优值及原行乘子、固定变量与常数行矛盾、错误乘子及非有限数据、公开验签入口，以及三类分支定界的连续松弛。
 
 ---
 
@@ -226,13 +227,15 @@ moonlp/
 │   ├── benchmarks_qp.mbt         # 8 个 QP / MIQP 模型（含 UC-MIQP、L0 岭回归、死区 MPC、Markowitz MIQP）
 │   ├── qp_wbtest.mbt             # 13 项 QP / MIQP 与 .qps/.lp 格式往返测试
 │   ├── certificate.mbt           # 线性 KKT + 二次 KKT / Wolfe 强对偶独立证明器
+│   ├── linear_rows.mbt           # 线性行合并、尺度选择及原单位乘子恢复
+│   ├── linear_rows_wbtest.mbt    # 5 项线性行尺度、证书及分支定界回归
 │   ├── lp_format.mbt / mps_format.mbt # CPLEX 二次/QCP .lp & MPS / QPS (QUADOBJ/QMATRIX) 解析导出
 │   ├── simplex.mbt / dual_simplex.mbt / scaling.mbt / milp.mbt / warm_bb.mbt / cuts.mbt / branch_and_cut.mbt / presolve.mbt / sensitivity.mbt
 │   ├── moonlp_wbtest.mbt / review_regression_wbtest.mbt # 67 项 LP/MILP 单元测试与回归集
 │   ├── moonlp_bench_wbtest.mbt   # 18 项官方 moon bench --release 性能基准
 │   ├── examples/                # 求解示例与单算例 JSON
 │   │   ├── main.mbt             # 默认展示、最小圆和稳健组合
-│   │   └── live_cases.mbt        # 五个有独立实时校验的优化算例
+│   │   └── live_cases.mbt        # 十一个有独立实时校验的优化算例
 │   ├── risk_demo/main.mbt        # 1% / 5% / 10% 机会约束风险梯度可复现演示
 │   └── scale_bench/main.mbt      # LP、QP、SOCP 规模基准
 └── verify/
