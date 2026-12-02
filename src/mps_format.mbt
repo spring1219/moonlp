@@ -56,6 +56,7 @@ pub fn parse_mps(
   let model = Model::new(sense)
   let mut section : MpsSection = None
   let mut obj_row_name = ""
+  let seen_rows : Map[String, Bool] = Map([])
   let row_name_to_idx : Map[String, Int32] = Map([])
   let row_names : Array[String] = []
   let row_rels : Array[Relation] = []
@@ -145,6 +146,10 @@ pub fn parse_mps(
         }
         let rtype = to_lower_ascii(fields[0])
         let rname = fields[1]
+        if seen_rows.get(rname) is Some(_) {
+          raise ParseError("Duplicate MPS row name: " + rname)
+        }
+        seen_rows[rname] = true
         if rtype == "n" {
           if obj_row_name.length() == 0 {
             obj_row_name = rname
@@ -419,12 +424,37 @@ pub fn Model::to_mps_string_checked(
     Minimize => buf.write_string("\nOBJSENSE\n MIN\nROWS\n")
     Maximize => buf.write_string("\nOBJSENSE\n MAX\nROWS\n")
   }
-  buf.write_string(" N  OBJ\n")
+  let used : Map[String, Bool] = Map([])
+  for c in self.constraints {
+    if c.name != "" {
+      if used.get(c.name) is Some(_) {
+        return Err("Duplicate MPS constraint name: " + c.name)
+      }
+      used[c.name] = true
+    }
+  }
+  let mut objective_row = "OBJ"
+  let mut suffix = 0
+  while used.get(objective_row) is Some(_) {
+    suffix = suffix + 1
+    objective_row = "OBJ" + suffix.to_string()
+  }
+  buf.write_string(" N  " + objective_row + "\n")
 
   let row_names : Array[String] = []
   for i = 0; i < self.constraints.length(); i = i + 1 {
     let c = self.constraints[i]
-    let rname = if c.name.length() > 0 { c.name } else { "R" + i.to_string() }
+    let mut rname = c.name
+    if rname == "" {
+      let base = "R" + i.to_string()
+      rname = base
+      let mut suffix = 0
+      while used.get(rname) is Some(_) {
+        suffix = suffix + 1
+        rname = base + "_" + suffix.to_string()
+      }
+      used[rname] = true
+    }
     row_names.push(rname)
     let rtype = match c.relation {
       Le => " L  "
@@ -441,7 +471,7 @@ pub fn Model::to_mps_string_checked(
   for j = 0; j < self.vars.length(); j = j + 1 {
     let entries : Array[(String, Double)] = []
     if self.vars[j].obj != 0.0 {
-      entries.push(("OBJ", self.vars[j].obj))
+      entries.push((objective_row, self.vars[j].obj))
     }
     col_entries.push(entries)
   }
@@ -482,7 +512,7 @@ pub fn Model::to_mps_string_checked(
     if entries.length() == 0 {
       buf.write_string("    ")
       buf.write_string(v.name)
-      buf.write_string("  OBJ  0.0\n")
+      buf.write_string("  " + objective_row + "  0.0\n")
     } else {
       for e = 0; e < entries.length(); e = e + 1 {
         let (rname, coeff) = entries[e]
@@ -504,7 +534,7 @@ pub fn Model::to_mps_string_checked(
 
   buf.write_string("RHS\n")
   if self.obj_constant != 0.0 {
-    buf.write_string("    RHS1  OBJ  ")
+    buf.write_string("    RHS1  " + objective_row + "  ")
     buf.write_string((-self.obj_constant).to_string())
     buf.write_string("\n")
   }

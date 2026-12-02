@@ -96,7 +96,8 @@ fn Model::ruiz_scale_core(
   let c_acc = Array::make(n, 1.0)
 
   // Only scale continuous LPs unless explicitly relaxing integrality for LP relaxation
-  if (!relax_int && self.has_integer_vars()) || m == 0 || n == 0 {
+  if (!relax_int && (self.has_integer_vars() || self.has_quad_obj() || self.has_soc_constraints())) ||
+    m == 0 || n == 0 {
     return (
       self,
       {
@@ -138,13 +139,13 @@ fn Model::ruiz_scale_core(
     let dr = Array::make(m, 1.0)
     let dc = Array::make(n, 1.0)
     for i = 0; i < m; i = i + 1 {
-      if row_max[i] > 1.0e-30 {
+      if row_max[i] > 1.0e-30 && is_finite_double(row_max[i]) {
         dr[i] = 1.0 / d_sqrt(row_max[i])
         r_acc[i] = r_acc[i] * dr[i]
       }
     }
     for j = 0; j < n; j = j + 1 {
-      if col_max[j] > 1.0e-30 {
+      if col_max[j] > 1.0e-30 && is_finite_double(col_max[j]) {
         dc[j] = 1.0 / d_sqrt(col_max[j])
         c_acc[j] = c_acc[j] * dc[j]
       }
@@ -248,17 +249,21 @@ fn solve_lp_relaxation_scaled(
 
 ///|
 /// Solve an LP with Ruiz L-infinity equilibration scaling and exact unscaling of
-/// primal values, dual shadow prices, and reduced costs.
+/// primal values, dual shadow prices, and reduced costs. Integer, quadratic,
+/// and conic models use their native solver and report identity scales.
 pub fn Model::solve_scaled(
   self : Model,
   passes~ : Int32 = 6,
   config~ : SolverConfig = SolverConfig::default(),
 ) -> (Solution, ScalingReport) {
   let (scaled, rep) = self.ruiz_scale(passes~)
-  let ssol = if scaled.has_integer_vars() {
-    solve_milp(scaled, config~)
-  } else {
-    solve_lp_unscaled(scaled, config)
+  if rep.passes == 0 {
+    return (self.solve(config~), rep)
+  }
+  let ssol = solve_lp(scaled, config~)
+  // Check terminal classifications in original units before reporting them.
+  if ssol.status == Unbounded || ssol.status == Infeasible || ssol.status == NumericalError {
+    return (self.solve(config~), rep)
   }
   if ssol.status != Optimal {
     return (ssol, rep)
@@ -278,9 +283,8 @@ pub fn Model::solve_scaled(
   }
 
   let restored = { ..ssol, primal, dual, reduced_costs: rc }
-  if !self.has_quad_obj() && !self.has_soc_constraints() &&
-    (!self.verify_solution(restored, tol=config.tol) ||
-      dual.any(y => !is_finite_double(y)) || rc.any(value => !is_finite_double(value))) {
+  if !self.verify_solution(restored, tol=config.tol) ||
+    dual.any(y => !is_finite_double(y)) || rc.any(value => !is_finite_double(value)) {
     return (self.solve(config~), rep)
   }
   (restored, rep)

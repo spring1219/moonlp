@@ -4,7 +4,7 @@
 **moonlp**（面向 `moonopt` 线性模型的纯 MoonBit 混合整数锥与二次优化扩展库）
 
 ## 2. 项目简介
-`moonlp`（`v1.2.1` 本地发布候选）是一个零外部依赖、全后端（`wasm-gc` / `js` / `native`）通用的纯 MoonBit 数学优化求解与证明扩展库，聚焦于**凸二次规划（QP）、混合整数二次规划（MIQP）、凸二次约束规划（QCQP）、二阶锥规划（SOCP / 旋转二阶锥）与混合整数二阶锥规划（MISOCP）**。
+`moonlp`（`v1.2.2` 本地发布候选）是一个零外部依赖、全后端（`wasm-gc` / `js` / `native`）通用的纯 MoonBit 数学优化求解与证明扩展库，聚焦于**凸二次规划（QP）、混合整数二次规划（MIQP）、凸二次约束规划（QCQP）、二阶锥规划（SOCP / 旋转二阶锥）与混合整数二阶锥规划（MISOCP）**。
 
 项目在工作区伴随模块 `interop_moonopt/` 中直接集成 `Freon793/moonopt@0.6.0`，提供可独立导入的适配包 `spring1219/moonlp_interop/adapter`（`from_moonopt(@mopt_model.Model) -> @moonlp.Model`）和带界限检查的 MPS 交接（`write_mps_checked`），使已有 `moonopt` 线性/MILP 模型可直接原地追加二次目标、二阶锥或凸二次约束并升级求解，同时配套独立及离线分离式 Wolfe-Conic 强对偶 KKT 数值验证器（`solve_socp_with_duals` / `verify_socp_certificate`）与 `.qps` / CPLEX QCP `.lp` 双向格式支持。
 
@@ -36,8 +36,8 @@
 - SciPy（`scipy.optimize.minimize`）用于独立求解参考模型。全部 13 项对拍都读取实时 MoonBit 输出并重算可行性和目标。风险演示另对 1%、5%、10% 三档实时输出核对产量、利润与产能残差。
 
 ## 8. GitHub 仓库链接
-下列结果来自 `v1.2.1` 本地发布候选。`wasm-gc`、`js` 和 `native` 三后端各通过 `--deny-warn` 严格检查、**116 项测试**（111 项核心及 5 项 `Freon793/moonopt@0.6.0` 互通与 `adapter` 测试）、示例、风险梯度演示、规模测量及 18 项性能基准。`verify-scipy` 工作流执行三档风险对拍、13 组 QP/MIQP/SOCP/MISOCP 实时核验，以及双 ZIP 的库外消费检查。[项目仓库](https://github.com/spring1219/moonlp)
+下列结果来自 `v1.2.2` 本地发布候选。`wasm-gc`、`js` 和 `native` 三后端各通过 `--deny-warn` 严格检查、**120 项测试**（115 项核心及 5 项 `Freon793/moonopt@0.6.0` 互通与 `adapter` 测试）、示例、风险梯度演示、规模测量及 18 项性能基准。`verify-scipy` 工作流执行三档风险对拍、13 组 QP/MIQP/SOCP/MISOCP 实时核验，以及双 ZIP 的库外消费检查。[项目仓库](https://github.com/spring1219/moonlp)
 
-核心 `1.2.1` 与互通 `0.1.2` 双 ZIP 的库外验证覆盖建模、求解、离线验签、内存模型转换、MPS 往返和锥扩展。三后端均通过，操作步骤见 [双包复现说明](../README.md#分发包与库外消费)。
+核心 `1.2.2` 与互通 `0.1.3` 双 ZIP 的库外验证覆盖建模、求解、离线验签、内存模型转换、MPS 往返和锥扩展。三后端均通过，操作步骤见 [双包复现说明](../README.md#分发包与库外消费)。
 
 **第三方基准数据核查与合规处置**：历史提交中曾内嵌的 5 份外部基准（HiGHS `AVGAS`/`SMALL_MIP`、Netlib `AFIRO`/`ADLITTLE`、MIPLIB `FLUGPL`）及教材样例 `TESTPROB` 的旧 MPS 正文已从本次送审源码树及打包产物中全部移除，其替代模型带有解析或穷举参考值；默认测试也保留注明来源的经典数学算例；逐项来源追溯、许可核查结论与自建替代说明详见 [第三方数据核查表](../THIRD_PARTY_DATA.md)。

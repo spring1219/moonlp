@@ -206,12 +206,12 @@ pub fn Model::presolve(
 
 ///|
 /// Solve a Model after applying Presolve bound tightening & redundant-row elimination,
-/// recovering exact original-space dual shadow prices and reduced costs for LP models.
+/// recovering exact original-space dual shadow prices and reduced costs for continuous LP and QP models.
 pub fn Model::solve_presolved(
   self : Model,
   config~ : SolverConfig = SolverConfig::default(),
 ) -> Solution {
-  if self.has_integer_vars() || self.has_quad_obj() || self.has_soc_constraints() {
+  if self.has_integer_vars() || self.has_soc_constraints() {
     let sol = self.solve_after_presolve(config)
     return if sol.status == Optimal && !self.verify_solution(sol, tol=config.tol) {
       self.solve(config~)
@@ -222,14 +222,19 @@ pub fn Model::solve_presolved(
   if !valid_lp_input(self, config) {
     return Solution::empty(NumericalError, 0, 1)
   }
-  guard normalize_linear_rows(self, for_simplex=true) is Some((normalized, scales)) else {
+  guard normalize_linear_rows(self, for_simplex=!self.has_quad_obj()) is Some((normalized, scales)) else {
     return Solution::empty(NumericalError, 0, 1)
   }
   let sol = normalized.solve_after_presolve(config)
   if sol.status == Optimal && normalized.max_lp_violation(sol) > config.tol {
     return self.solve(config~)
   }
-  restore_linear_duals(sol, scales)
+  let restored = restore_linear_duals(sol, scales)
+  if self.has_quad_obj() && restored.status == Optimal &&
+    !self.certify_qp_solution(restored).certified_optimal {
+    return self.solve(config~)
+  }
+  restored
 }
 
 ///|
@@ -243,7 +248,6 @@ fn Model::solve_after_presolve(self : Model, config : SolverConfig) -> Solution 
   let rsol = reduced.solve(config~)
   if rsol.status != Optimal ||
     self.has_integer_vars() ||
-    self.has_quad_obj() ||
     self.has_soc_constraints() ||
     rsol.dual.length() != kept_orig_indices.length() {
     return rsol
@@ -270,13 +274,22 @@ fn Model::solve_after_presolve(self : Model, config : SolverConfig) -> Solution 
     }
   }
 
+  // Recover the original objective gradient, including both factors of x_i*x_j.
+  let gradient = self.vars.map(v => v.obj)
+  for term in self.quad_terms {
+    let i = term.var1.index
+    let j = term.var2.index
+    gradient[i] = gradient[i] + term.coeff * rsol.primal[j]
+    gradient[j] = gradient[j] + term.coeff * rsol.primal[i]
+  }
   let sense_sign = match self.sense {
     Minimize => 1.0
     Maximize => -1.0
   }
   let orig_rc = Array::make(n_orig, 0.0)
   for j = 0; j < n_orig; j = j + 1 {
-    let s_j = sense_sign * (self.vars[j].obj - at_y[j])
+    let residual = gradient[j] - at_y[j]
+    let s_j = sense_sign * residual
     let mut absorbed = false
     if s_j > config.tol {
       let (src_idx, src_coeff) = lb_source[j]
@@ -291,7 +304,7 @@ fn Model::solve_after_presolve(self : Model, config : SolverConfig) -> Solution 
         absorbed = true
       }
     }
-    orig_rc[j] = if absorbed { 0.0 } else { self.vars[j].obj - at_y[j] }
+    orig_rc[j] = if absorbed { 0.0 } else { residual }
   }
 
   { ..rsol, dual: orig_dual, reduced_costs: orig_rc, }
