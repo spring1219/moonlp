@@ -53,10 +53,16 @@ pub fn from_moonopt(src : @mopt_model.Model) -> @moonlp.Model {
 
 ///|
 /// moonopt 0.6.0's MPS writer omits bounds starting at 1e29, while
-/// its model represents infinity with 1e30. Refuse that lossy interval.
+/// its model represents infinity with 1e30. Reject that interval and duplicate
+/// variable names, which would merge independent columns on import.
 pub fn write_mps_checked(src : @mopt_model.Model) -> Result[String, String] {
+  let seen : Map[String, Bool] = Map([])
   for j = 0; j < src.num_vars(); j = j + 1 {
     let v = src.get_var(j)
+    if seen.get(v.name) is Some(_) {
+      return Err("Duplicate variable name: " + v.name)
+    }
+    seen[v.name] = true
     if (v.lb <= -1.0e29 && v.lb > -@mopt_model.infinite_bound) ||
       (v.ub >= 1.0e29 && v.ub < @mopt_model.infinite_bound) {
       return Err("moonopt MPS cannot preserve the finite bound on " + v.name)

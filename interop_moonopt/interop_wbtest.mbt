@@ -131,3 +131,21 @@ test "checked moonopt MPS handoff rejects bounds the upstream writer omits" {
   assert_eq(round_trip.status, @moonlp.Status::Optimal)
   assert_true((round_trip.objective / 9.0e28 - 1.0).abs() < 1.0e-14)
 }
+
+///|
+test "checked moonopt MPS handoff preserves distinct columns and rejects duplicates" {
+  let model = @mopt_model.Model::new(Maximize)
+  let x = model.add_var("x", ub=1.0)
+  let y = model.add_var("y", ub=2.0)
+  model.set_objective([(x, 1.0), (y, 10.0)])
+  let mps = @adapter.write_mps_checked(model).unwrap()
+  let parsed = @moonlp.parse_mps(mps)
+  assert_eq(parsed.num_vars(), 2)
+  let sol = parsed.solve()
+  assert_eq(sol.status, @moonlp.Status::Optimal)
+  assert_eq(sol.objective, 21.0)
+
+  let _ = model.add_var("x", ub=3.0)
+  assert_eq(@adapter.write_mps_checked(model), Err("Duplicate variable name: x"))
+  assert_eq(@adapter.from_moonopt(model).num_vars(), 3)
+}

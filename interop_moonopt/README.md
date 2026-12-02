@@ -8,4 +8,4 @@ Use [the ZIP consumer check](../README.md#分发包与库外消费) to reproduce
 
 The in-memory adapter maps moonopt's infinity sentinel (`1e30`) and preserves finite bounds below it. For text handoff, use `@adapter.write_mps_checked(model)`. It reports an error for finite upper bounds in [1e29, 1e30) and finite lower bounds in (−1e30, −1e29], which the upstream 0.6.0 writer would omit.
 
-Use unique variable names with the upstream MPS writer. To have MoonLP check for duplicate names, convert the model with `@adapter.from_moonopt(model)` and call `to_mps_string_checked()` on the converted model.
+The adapter's `write_mps_checked(model)` returns an error containing the conflicting name if two variables have exactly the same name. Give each variable a distinct MPS-compatible name before exporting. In-memory conversion with `from_moonopt(model)` preserves separate variable IDs even when names repeat.

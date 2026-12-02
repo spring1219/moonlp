@@ -36,7 +36,7 @@
 - SciPy（`scipy.optimize.minimize`）用于独立求解参考模型。全部 13 项对拍都读取实时 MoonBit 输出并重算可行性和目标。风险演示另对 1%、5%、10% 三档实时输出核对产量、利润与产能残差。
 
 ## 8. GitHub 仓库链接
-下列结果来自 `v1.2.3` 本地发布候选。`wasm-gc`、`js` 和 `native` 三后端各通过 `--deny-warn` 严格检查、**122 项测试**（117 项核心及 5 项 `Freon793/moonopt@0.6.0` 互通与 `adapter` 测试）、示例、风险梯度演示、规模测量及 18 项性能基准。`verify-scipy` 工作流执行三档风险对拍、13 组 QP/MIQP/SOCP/MISOCP 实时核验，以及双 ZIP 的库外消费检查。[项目仓库](https://github.com/spring1219/moonlp)
+下列结果来自 `v1.2.3` 本地发布候选。`wasm-gc`、`js` 和 `native` 三后端各通过 `--deny-warn` 严格检查、**123 项测试**（117 项核心及 6 项 `Freon793/moonopt@0.6.0` 互通与 `adapter` 测试）、示例、风险梯度演示、规模测量及 18 项性能基准。`verify-scipy` 工作流执行三档风险对拍、13 组 QP/MIQP/SOCP/MISOCP 实时核验，以及双 ZIP 的库外消费检查。[项目仓库](https://github.com/spring1219/moonlp)
 
 核心 `1.2.3` 与互通 `0.1.4` 双 ZIP 的库外验证覆盖建模、求解、离线验签、内存模型转换、MPS 往返和锥扩展。三后端均通过，操作步骤见 [双包复现说明](../README.md#分发包与库外消费)。
 
