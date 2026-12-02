@@ -384,7 +384,11 @@ fn try_extract_qcp_from_soc(
 /// Export a Model (LP/MILP/QP/MIQP/QCP) to standard CPLEX `.lp` text format.
 /// Returns `Err(...)` instead of silently dropping constraints if the model contains
 /// general Second-Order Cone constraints that cannot be losslessly represented in CPLEX QCP `.lp`.
+/// Also returns `Err` when two variables have the same name.
 pub fn Model::to_lp_string_checked(self : Model) -> Result[String, String] {
+  if self.duplicate_variable_name() is Some(duplicate) {
+    return Err("Duplicate variable name: " + duplicate)
+  }
   let buf = StringBuilder()
   match self.sense {
     Minimize => buf.write_string("Minimize\n")

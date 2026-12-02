@@ -408,6 +408,7 @@ pub fn parse_mps(
 ///|
 /// Export a Model (LP/MILP/QP/MIQP) to industry-standard free-format MPS/QPS text.
 /// Returns `Err(...)` instead of silently dropping constraints if SOC/QCP constraints are present.
+/// Also returns `Err` when two variables have the same name.
 pub fn Model::to_mps_string_checked(
   self : Model,
   name~ : String = "MOONLP",
@@ -416,6 +417,9 @@ pub fn Model::to_mps_string_checked(
     return Err(
       "Cannot losslessly export Second-Order Cone or quadratic constraints to MPS/QPS format (only linear constraints and QUADOBJ quadratic objectives are supported)",
     )
+  }
+  if self.duplicate_variable_name() is Some(duplicate) {
+    return Err("Duplicate variable name: " + duplicate)
   }
   let buf = StringBuilder()
   buf.write_string("NAME          ")

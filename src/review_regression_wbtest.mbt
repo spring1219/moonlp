@@ -187,3 +187,30 @@ test "QP presolve restores original multipliers with cross terms in either sense
     }
   }
 }
+
+///|
+test "checked LP and MPS exports reject duplicate variable names" {
+  let model = Model::new(Maximize)
+  let _ = model.add_continuous_var("x", ub=1.0, obj=1.0)
+  let _ = model.add_continuous_var("x", ub=2.0, obj=10.0)
+  let sol = model.solve()
+  assert_eq(sol.status, Optimal)
+  assert_eq(sol.objective, 21.0)
+  assert_eq(model.to_lp_string_checked(), Err("Duplicate variable name: x"))
+  assert_eq(model.to_mps_string_checked(), Err("Duplicate variable name: x"))
+}
+
+///|
+test "checked LP and MPS exports preserve distinct variables on round trip" {
+  let model = Model::new(Maximize)
+  let _ = model.add_continuous_var("x", ub=1.0, obj=1.0)
+  let _ = model.add_continuous_var("y", ub=2.0, obj=10.0)
+  guard model.to_lp_string_checked() is Ok(lp) else { fail("LP export failed") }
+  guard model.to_mps_string_checked() is Ok(mps) else { fail("MPS export failed") }
+  for parsed in [parse_lp(lp), parse_mps(mps)] {
+    let sol = parsed.solve()
+    assert_eq(parsed.num_vars(), 2)
+    assert_eq(sol.status, Optimal)
+    assert_eq(sol.objective, 21.0)
+  }
+}

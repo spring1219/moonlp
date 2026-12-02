@@ -1,6 +1,6 @@
 # MoonBit 2026 开发者黑客松（11月赛季）项目申报书
 
-> **仓库地址**：https://github.com/spring1219/moonlp （`v1.2.2` 本地发布候选，GitHub ID：`spring1219`）
+> **仓库地址**：https://github.com/spring1219/moonlp （`v1.2.3` 本地发布候选，GitHub ID：`spring1219`）
 > **生态对比与验证文档**：[`docs/comparison_with_moonopt.md`](docs/comparison_with_moonopt.md) · 实跑互通模块：[`interop_moonopt/`](interop_moonopt/)
 
 ---
@@ -24,7 +24,7 @@
 
 **独立建库的必要性与净贡献**：
 - 我们完全认可 `Freon793/moonopt` 在纯线性稀疏 LP/MILP 上的成熟实现，不以重复实现纯线性单纯形作为本项目价值主张（大规模纯线性稀疏问题在文档中明确推荐优先使用 `moonopt`）。
-- **`moonlp` v1.2.2 的实质增量工作量与不可替代贡献**在于将 MoonBit 数学规划求解内核从纯线性推进至**凸二次规划（QP）、凸二次约束规划（QCQP）、二阶锥规划（SOCP/旋转二阶锥）及其混合整数分支定界（MIQP / MISOCP）**：
+- **`moonlp` v1.2.3 的实质增量工作量与不可替代贡献**在于将 MoonBit 数学规划求解内核从纯线性推进至**凸二次规划（QP）、凸二次约束规划（QCQP）、二阶锥规划（SOCP/旋转二阶锥）及其混合整数分支定界（MIQP / MISOCP）**：
   1. **Nesterov-Todd 自缩放 Mehrotra 原始-对偶二阶锥内点法**（`src/socp.mbt`）与**尺度归一化 Mehrotra 凸 QP 内点法**（`src/qp.mbt`）；
   2. **在整数分支定界节点上直接求解非线性凸 QP 与二阶锥松弛**的 `solve_miqp`（`src/miqp.mbt`）与 `solve_misocp`（`src/misocp.mbt`），配套主元 Cholesky 二次约束转锥（`add_quad_constraint`）与旋转二阶锥 DSL（`add_rotated_soc_constraint`）；
   3. **独立 Wolfe-Conic 强对偶 KKT 数值验证器**（`solve_socp_certified` / `certify_qp_solution`）、Conic Farkas 不可行判定、基于验证衰退射线的无界判定与非凸检测（`NonConvex`）；
@@ -32,7 +32,7 @@
 
 ### 4. 与 `Freon793/moonopt@0.6.0` 的真实代码级复用与扩展（`interop_moonopt/`）
 
-项目通过 MoonBit Workspace（`moon.work`）设立独立伴随模块 `interop_moonopt/`（直接依赖 `Freon793/moonopt@0.6.0` 与 `spring1219/moonlp@1.2.2`，同时保持核心库零第三方依赖），提供内存模型转换函数 `from_moonopt(@mopt_model.Model) -> @moonlp.Model` 及带界限检查的 MPS 交接（`write_mps_checked`）。三组端到端扩展演示均纳入 `wasm-gc` / `js` / `native` 三后端 CI：
+项目通过 MoonBit Workspace（`moon.work`）设立独立伴随模块 `interop_moonopt/`（直接依赖 `Freon793/moonopt@0.6.0` 与 `spring1219/moonlp@1.2.3`，同时保持核心库零第三方依赖），提供内存模型转换函数 `from_moonopt(@mopt_model.Model) -> @moonlp.Model` 及带界限检查的 MPS 交接（`write_mps_checked`）。三组端到端扩展演示均纳入 `wasm-gc` / `js` / `native` 三后端 CI：
 
 1. **主案例（决策变化最直观）— 生产规划：`moonopt` 确定性 LP → 原地扩展 95% 高斯机会约束 SOCP**
    - 在 `moonopt` 中建立确定性生产规划 LP，最优利润为 **`2333.33`**；其方案把机器期望工时用到上限，在模型的高斯不确定性假设下产能超限概率高达 **`50%`**。
@@ -52,9 +52,9 @@
 
 ### 6. 客观工程验收与一键复现
 
-- 工程验收与数据合规：JS、Wasm-GC、Native 三后端各通过 `--deny-warn` 严格检查、**120 项测试**（含 115 项核心测试和 5 项 `moonopt` 互通测试）、`examples`、`interop_moonopt`、`risk_demo`、`scale_bench` 与 18 项性能基准；已移除核查表列名的 5 份历史 MPS 正文及教材 MPS 样例，另列仍用于回归的经典数学算例，逐项来源、许可核查与替代验证见 [第三方数据核查表](THIRD_PARTY_DATA.md)。
+- 工程验收与数据合规：JS、Wasm-GC、Native 三后端各通过 `--deny-warn` 严格检查、**122 项测试**（含 117 项核心测试和 5 项 `moonopt` 互通测试）、`examples`、`interop_moonopt`、`risk_demo`、`scale_bench` 与 18 项性能基准；已移除核查表列名的 5 份历史 MPS 正文及教材 MPS 样例，另列仍用于回归的经典数学算例，逐项来源、许可核查与替代验证见 [第三方数据核查表](THIRD_PARTY_DATA.md)。
 - **独立 Python / SciPy 数值对拍 CI**。两份 QP/MIQP 和 SOCP/MISOCP 验证脚本实时读取全部 13 组模型的求解输出，独立重算决策可行性与目标，并核对最优值。`verify/verify_live_risk.py` 另核验 1%/5%/10% 风险档。`verify-scipy` 工作流也用实际产出的两个 ZIP 完成库外消费检查。
-- 核心 `1.2.2` 与互通 `0.1.3` 已用实际 ZIP 在仓库外完成三个后端的消费验证。互通测试从独立适配包加载。复现命令和规模测量环境见 [README](README.md#分发包与库外消费)。
+- 核心 `1.2.3` 与互通 `0.1.4` 已用实际 ZIP 在仓库外完成三个后端的消费验证。互通测试从独立适配包加载。复现命令和规模测量环境见 [README](README.md#分发包与库外消费)。
 - **一键复现命令**：
   ```bash
   moon update && moon check --deny-warn && moon test --deny-warn

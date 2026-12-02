@@ -1,5 +1,5 @@
 """
-Independent mathematical cross-verification for moonlp v1.2.2 SOCP & MISOCP models.
+Independent mathematical cross-verification for moonlp v1.2.3 SOCP & MISOCP models.
 Uses live MoonBit decisions, analytical geometry, SciPy SLSQP, and exhaustive
 enumeration of the binary subsets.
 """

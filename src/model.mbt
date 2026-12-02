@@ -30,6 +30,19 @@ pub fn Model::num_vars(self : Model) -> Int32 {
 }
 
 ///|
+/// LP and MPS refer to variables by name rather than by VarId.
+fn Model::duplicate_variable_name(self : Model) -> String? {
+  let seen : Map[String, Bool] = Map([])
+  for v in self.vars {
+    if seen.get(v.name) is Some(_) {
+      return Some(v.name)
+    }
+    seen[v.name] = true
+  }
+  None
+}
+
+///|
 pub fn Model::num_constraints(self : Model) -> Int32 {
   self.constraints.length()
 }
