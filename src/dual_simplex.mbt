@@ -111,6 +111,23 @@ pub fn solve_lp_dual(
   model : Model,
   config~ : SolverConfig = SolverConfig::default(),
 ) -> Solution {
+  if !valid_lp_input(model, config) {
+    return Solution::empty(NumericalError, 0, 1)
+  }
+  guard normalize_linear_rows(model, for_simplex=true) is Some((normalized, scales)) else {
+    return Solution::empty(NumericalError, 0, 1)
+  }
+  let sol = solve_lp_dual_normalized(normalized, config)
+  let accepted = if sol.status == Optimal && normalized.max_lp_violation(sol) > config.tol {
+    solve_lp_normalized(normalized, config)
+  } else {
+    sol
+  }
+  restore_linear_duals(accepted, scales)
+}
+
+///|
+fn solve_lp_dual_normalized(model : Model, config : SolverConfig) -> Solution {
   let n_orig = model.vars.length()
   let m_user = model.constraints.length()
   let sense_sign = match model.sense {
@@ -126,20 +143,20 @@ pub fn solve_lp_dual(
       return Solution::empty(Infeasible, 0, 1)
     }
     if v.lb < -inf_threshold || v.ub < inf_threshold {
-      return solve_lp(model, config~)
+      return solve_lp_normalized(model, config)
     }
     if v.obj * sense_sign < 0.0 {
-      return solve_lp(model, config~)
+      return solve_lp_normalized(model, config)
     }
   }
   for i = 0; i < m_user; i = i + 1 {
     match model.constraints[i].relation {
-      Eq => return solve_lp(model, config~)
+      Eq => return solve_lp_normalized(model, config)
       Le | Ge => ()
     }
   }
   if m_user == 0 || needs_auto_scaling(model) {
-    return solve_lp(model, config~)
+    return solve_lp_normalized(model, config)
   }
 
   // Build dual-feasible initial tableau: convert Ge (a^T x >= b) to (-a^T x + s = -b)

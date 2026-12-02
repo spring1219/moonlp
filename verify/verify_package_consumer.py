@@ -56,6 +56,24 @@ fn main {
     @env.exit(1)
   }
   println("core: disk objective=5; scaled objective=1; both witnesses verified")
+  let qp = @moonlp.Model::new(Minimize)
+  let q = qp.add_continuous_var("q", ub=2.0, obj=-6.0)
+  qp.add_constraint("cap", [{ var_id: q, coeff: 1.0e-9 }], Le, 1.0e-9)
+  qp.add_quad_obj_term(q, q, 1.0)
+  let qp_solution = qp.solve()
+  guard qp_solution.status == @moonlp.Optimal && (qp_solution.objective + 5.0).abs() <= 1.0e-8 &&
+    (qp_solution.dual[0] * 1.0e-9 + 4.0).abs() <= 1.0e-7 &&
+    qp.certify_qp_solution(qp_solution).certified_optimal &&
+    !qp.certify_lp_solution(qp_solution).certified_optimal else {
+    println("Core consumer failed to verify the scaled QP and certificate scope")
+    @env.exit(1)
+  }
+  qp.set_var_bounds(q, 2.0, 2.0)
+  if qp.solve().status != @moonlp.Infeasible {
+    println("Core consumer accepted an infeasible fixed-variable QP")
+    @env.exit(1)
+  }
+  println("core: scaled QP objective=-5; original-row multiplier verified; infeasible model rejected")
 }
 """
 

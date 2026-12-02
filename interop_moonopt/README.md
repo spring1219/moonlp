@@ -1,6 +1,6 @@
 # Moonopt model adapter
 
-The local distribution pairs adapter `0.1.1` with `spring1219/moonlp@1.2.0` and upstream `Freon793/moonopt@0.6.0`.
+The local distribution pairs adapter `0.1.2` with `spring1219/moonlp@1.2.1` and upstream `Freon793/moonopt@0.6.0`.
 
 Import `spring1219/moonlp_interop/adapter` and call `@adapter.from_moonopt(model)` to obtain a moonlp model. From the source workspace run `moon run interop_moonopt` for the production, portfolio and unit commitment examples.
 

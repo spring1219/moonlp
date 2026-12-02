@@ -214,7 +214,26 @@ pub fn solve_qp(
   if !model.has_quad_obj() {
     return solve_lp(model, config~)
   }
+  if !is_finite_double(config.tol) || config.tol <= 0.0 ||
+    !is_finite_double(model.obj_constant) {
+    return Solution::empty(NumericalError, 0, 1)
+  }
+  guard normalize_linear_rows(model) is Some((normalized, scales)) else {
+    return Solution::empty(NumericalError, 0, 1)
+  }
+  let sol = solve_qp_normalized(normalized, config)
+  if sol.status == Optimal {
+    let violation = normalized.max_lp_violation(sol)
+    if violation == 1.0e300 || violation / 100.0 > @cmp.maximum(1.0e-8, config.tol) ||
+      sol.reduced_costs.any(value => !is_finite_double(value)) {
+      return Solution::empty(NumericalError, sol.iterations, 1)
+    }
+  }
+  restore_linear_duals(sol, scales)
+}
 
+///|
+fn solve_qp_normalized(model : Model, config : SolverConfig) -> Solution {
   let n_orig = model.vars.length()
   let m_user = model.constraints.length()
   let sense_sign = match model.sense {
@@ -230,7 +249,7 @@ pub fn solve_qp(
 
   for j = 0; j < n_orig; j = j + 1 {
     let v = model.vars[j]
-    if !is_finite_double(v.obj) ||
+    if !is_finite_double(v.obj) || v.lb.is_nan() || v.ub.is_nan() ||
       (v.lb > -inf_threshold && !is_finite_double(v.lb)) ||
       (v.ub < inf_threshold && !is_finite_double(v.ub)) {
       return Solution::empty(NumericalError, 0, 1)
@@ -271,6 +290,9 @@ pub fn solve_qp(
       for k = 0; k < c.terms.length(); k = k + 1 {
         let t = c.terms[k]
         lhs = lhs + t.coeff * fixed_val[t.var_id.index]
+      }
+      if !is_finite_double(lhs) {
+        return Solution::empty(NumericalError, 0, 1)
       }
       let ok = match c.relation {
         Le => lhs <= c.rhs + config.tol
@@ -357,6 +379,9 @@ pub fn solve_qp(
         coeffs[a] = coeffs[a] + t.coeff
       }
     }
+    if !is_finite_double(rhs) {
+      return Solution::empty(NumericalError, 0, 1)
+    }
     let mut has_nz = false
     for a = 0; a < n; a = a + 1 {
       if coeffs[a] != 0.0 {
@@ -425,7 +450,7 @@ pub fn solve_qp(
 
   // 4. Exact primal feasibility check & feasible warm start via zero-objective LP
   let feas_model = make_zero_obj_model(model)
-  let feas_sol = solve_lp(feas_model, config~)
+  let feas_sol = solve_lp_normalized(feas_model, config)
   if feas_sol.status == Infeasible {
     return Solution::empty(Infeasible, feas_sol.iterations, 1)
   }
@@ -975,7 +1000,7 @@ pub fn solve_qp(
     } else {
       1.0e-6
     }
-    let cert = model.certify_qp_solution(sol, tol=cert_tol)
+    let cert = model.certify_continuous_qp(sol, cert_tol)
     if cert.certified_optimal {
       return sol
     }
@@ -985,10 +1010,6 @@ pub fn solve_qp(
     return Solution::empty(NumericalError, iters, 1)
   }
 
-  let viol = model.max_lp_violation(sol)
-  if viol > config.tol * 100.0 && viol > 1.0e-6 {
-    return Solution::empty(NumericalError, iters, 1)
-  }
   sol
 }
 

@@ -1,4 +1,4 @@
-# `moonlp` v1.2.0 — 面向 `moonopt` 线性模型的纯 MoonBit 混合整数锥与二次优化扩展库
+# `moonlp` v1.2.1 — 面向 `moonopt` 线性模型的纯 MoonBit 混合整数锥与二次优化扩展库
 
 [![MoonBit CI](https://github.com/spring1219/moonlp/actions/workflows/ci.yml/badge.svg)](https://github.com/spring1219/moonlp/actions/workflows/ci.yml)
 ![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)
@@ -7,6 +7,19 @@
 > **零外部依赖、全后端（`wasm-gc` / `js` / `native`）通用的纯 MoonBit 二阶锥规划（SOCP / 旋转二阶锥）、混合整数二阶锥规划（MISOCP）、凸二次约束规划（QCQP）与混合整数二次规划（MIQP）求解及强对偶证明扩展库**（可复用 `Freon793/moonopt@0.6.0` 线性模型并原地扩展，同时兼容 `.mps` / `.qps` / `.lp` 工业格式）。
 
 ---
+
+## 首次使用
+
+本地成品包含核心包 `spring1219-moonlp-1.2.1.zip` 和互通包 `spring1219-moonlp_interop-0.1.2.zip`。LP、QP、SOCP 和混合整数模型由核心包求解。需要导入 `moonopt` 线性模型或交接 MPS 文件时，再加入互通包。
+
+安装 MoonBit 和 Node.js 后，在源码检出目录运行以下命令。使用交付包时，可先从其中的 Git bundle 克隆源码。
+
+```bash
+moon update
+moon run src/examples --target js -- --case disk
+```
+
+正常结果是一行 JSON，`status` 为 `Optimal`，圆心约为 `(2, 1.178571)`，半径约为 `2.321429`。需要把 ZIP 接到其他工程时，参见[分发包与库外消费](#分发包与库外消费)。[数值容差与证书适用范围](#数值容差与证书)说明了如何解释残差及乘子。
 
 ## 实时示例与独立验证
 
@@ -34,25 +47,43 @@
 
 机组向量顺序为 `Coal_Base`、`CCGT_Mid`、`Gas_Flex`、`Peaker_1`、`Peaker_2`，回归向量按设计矩阵第 0 至第 4 列排列。控制和开关向量按时间从第 0 步起排列，步长为 0.5。初速度均为零，线性和混杂 MPC 的初始位置为 2，两个圆推力算例的初始位置为 (2, 1.5)。`alpha` 按 SVM 模型中的样本顺序排列，前四个为正类，后四个为负类。Python 验证脚本重算可行性与目标，并用解析解、SciPy 或穷举检查最优值。
 
-对于含二阶锥的模型，求解和离线证书会先合并线性行的重复变量，再用合并后系数的最大绝对值归一化。全零系数行使用右端的绝对值，恒等行使用尺度 1。`Solution.dual` 仍按原线性行的单位返回。`cert_tol` 对线性原始残差和乘子符号使用归一化行单位，因此 `max_primal_violation` 中的线性分量和 `max_dual_violation` 中的线性乘子符号分量都按该尺度报告。变量界限残差沿用变量单位，驻点和锥检验沿用各自的判定尺度。预处理在保留变量上收紧单变量界限时，会将内部界限乘子还原给对应用户行。界限重合时乘子可以不唯一。单变量等式固定变量时，按消元的逆序从驻点条件恢复乘子。由其他多个界限联合固定的变量仍可能缺少单独的原始行乘子。
+## 数值容差与证书
 
-可导入的转换器位于 `spring1219/moonlp_interop/adapter`。检出本仓库后可通过 MoonBit 工作区依赖使用；本地发布候选为核心 `1.2.0` 和互通 `0.1.1`。2026-12-01 使用 `moon search` 核查注册表索引，两个 spring1219 模块均未查到。MPS 交接请调用 `@adapter.write_mps_checked(model)`。上游 0.6.0 的写出器会略去绝对值达到 `1e29` 的外侧界限，受检入口对仍属有限的此类界限返回 `Err`；内存适配可保留它们。凸 QCP 的 LP 导出会检查回读能否保留各二次方向。对于 `(x+7y)^2 <= 1`，导出使用等价的二进制缩放，使读取器准确恢复该方向。其余严格共线的输入可允许有限相对舍入，在约 `1e12` 等大坐标且二次方向接近相消时，舍入可能改变临界点的可行性判定。独立方向会丢失或系数超出支持精度时，导出返回 `Err`。离线锥证书按给定数值容差检查连续松弛的可行性、对偶条件和间隙。
+线性行先合并重复变量。QP、SOCP 与离线证书使用合并后系数的最大绝对值归一化。LP 单纯形使用二进制尺度来保留输入中的系数比，并用 Ruiz 平衡处理行内尺度差。全零系数行以右端绝对值为尺度，恒等行的尺度为 1。`Solution.dual` 按原行单位返回。所有离线证书的线性原始残差和乘子符号按归一化行报告，变量界限沿用变量单位，驻点和锥检验各用相应尺度。预处理收紧单变量界限后会恢复对应用户行的乘子，界限重合时乘子可以不唯一。SOCP 单变量等式的乘子按消元逆序恢复，由多个界限联合固定的变量可能缺少单独的原始行乘子。
 
-规模实验使用每行两个非零元的环形稀疏 LP。每次进程求解 20 次并核对解析最优值。下表为 Ubuntu 24.04.5 x86-64、Intel Core i5-1135G7、MoonBit 0.1.20261126、Node 22.23.2 上的 JS release 本地数据。每个规模运行三个独立进程，表中为中位数。峰值 RSS 包含 Node 运行时，计时取程序内的 20 次求解耗时。
+`certify_lp_solution` 验证连续 LP。`certify_qp_solution` 验证连续凸 QP 或 LP。`verify_socp_certificate` 接收连续锥模型及对应的锥乘子，在线性或二次连续模型上可以传空的锥乘子数组。把整数模型交给这些接口会返回未认证结果。分支定界内部单独使用连续松弛判断界限，最终整数解的可行性可用 `verify_solution` 检查。
 
-| 行数 | 非零元 | 20 次求解（ms） | 峰值 RSS（KiB） |
-| --- | --- | --- | --- |
-| 32 | 64 | 21 | 55208 |
-| 64 | 128 | 40 | 58112 |
-| 128 | 256 | 90 | 67480 |
+可导入的转换器位于 `spring1219/moonlp_interop/adapter`。检出本仓库后可通过 MoonBit 工作区依赖使用。MPS 交接请调用 `@adapter.write_mps_checked(model)`。上游 0.6.0 的写出器会略去绝对值达到 `1e29` 的外侧界限，受检入口对仍属有限的此类界限返回 `Err`，内存适配可保留这些界限。凸 QCP 的 LP 导出会检查回读能否保留各二次方向。对于 `(x+7y)^2 <= 1`，导出使用等价的二进制缩放，使读取器准确恢复该方向。其余严格共线的输入可允许有限相对舍入，在约 `1e12` 等大坐标且二次方向接近相消时，舍入可能改变临界点的可行性判定。独立方向会丢失或系数超出支持精度时，导出返回 `Err`。
 
-运行 `moon run src/scale_bench --release --target js -- 64` 可复现实测入口。测量进程内存时，先执行 `moon build --release --target js`，再运行 `/usr/bin/time -f 'RSS=%M KiB' node _build/js/release/build/spring1219/moonlp/scale_bench/scale_bench.js 64`。可将 64 替换为 32 或 128。该表用于描述当前规模，不外推到稠密 QP 或 SOCP。
+### 规模基准
+
+LP 和 QP 各用每行两个非零元的环形模型，规模为线性约束数。SOCP 由独立二维单位圆盘组成，规模为锥数。每次求解都核对解析最优值。以下为 Ubuntu 24.04.5 x86-64、Intel Core i5-1135G7、MoonBit 0.1.20261126、Node 22.23.2 的 JS release 实测。每档运行三个独立进程，耗时与峰值 RSS 分别取中位数，RSS 包含 Node 运行时。
+
+| 模型 | 规模 | 变量数 | 每进程求解次数 | 总耗时（ms） | 峰值 RSS（KiB） |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| LP | 32 | 32 | 20 | 36 | 56428 |
+| LP | 64 | 64 | 20 | 35 | 59244 |
+| LP | 128 | 128 | 20 | 70 | 64832 |
+| QP | 32 | 32 | 5 | 49 | 61364 |
+| QP | 64 | 64 | 5 | 138 | 86812 |
+| QP | 128 | 128 | 5 | 337 | 111792 |
+| SOCP | 16 | 32 | 5 | 55 | 59612 |
+| SOCP | 32 | 64 | 5 | 126 | 98136 |
+| SOCP | 64 | 128 | 5 | 395 | 149544 |
+
+```bash
+moon run src/scale_bench --release --target js -- 64
+moon run src/scale_bench --release --target js -- --mode qp 64
+moon run src/scale_bench --release --target js -- --mode socp 32
+```
+
+测量内存时先执行 `moon build --release --target js`，再运行 `/usr/bin/time -f 'RSS=%M KiB' node _build/js/release/build/spring1219/moonlp/scale_bench/scale_bench.js --mode qp 64`。将脚本后的参数换成上方对应的模型和规模，即可复现其他档位。
 
 ## 与 `Freon793/moonopt` 的真实代码级互通与原地扩展（`interop_moonopt/`）
 
 本项目通过 MoonBit Workspace（[`moon.work`](moon.work)）在独立伴随模块 [`interop_moonopt/`](interop_moonopt/) 中**直接引入 `Freon793/moonopt@0.6.0`**（核心库 `spring1219/moonlp` 本身仍保持零外部依赖），提供内存转换器 `from_moonopt(@mopt_model.Model) -> @moonlp.Model` 和带界限检查的 MPS 交接（`write_mps_checked`）。以下三组端到端实验均直接对 `from_moonopt()` 转换所得的同一模型原地追加非线性/锥/离散约束，并随 CI 三后端自动执行 `moon run interop_moonopt`：
 
-| 实测场景 | `Freon793/moonopt@0.6.0` 线性基线实测 | `spring1219/moonlp` v1.2.0 原地扩展后新增可用结果 |
+| 实测场景 | `Freon793/moonopt@0.6.0` 线性基线实测 | `spring1219/moonlp` v1.2.1 原地扩展后新增可用结果 |
 | :--- | :--- | :--- |
 | **1. 生产规划 → 95% 高斯机会约束 SOCP（主决策案例）** | 确定性 LP = `2333.33`（MPS 交接同解 `2333.33`；在模型高斯假设下产能超限概率 **`50%`**） | 经 `from_moonopt()` 原地追加 95% 机会约束 Lorentz 锥 → 安全最优 **`2046.98`**，超限概率严格降至 **`5.00%`**（Conic KKT=`true`，`gap≈2.26e-8`） |
 | **2. 投资组合 → 波动率上限基数约束 MISOCP** | 线性最大收益 = `10.50%`（波动率 `18.4%`；`parse_mps(.qps QUADOBJ)` 直接报错拒绝） | 经 `from_moonopt()` 原地追加波动率锥 $\|\Sigma^{1/2}w\|_2\le 10.5\%$ 与限选 3 资产约束 → 全局最优 **`8.1105%`**（11 节点，`mip_gap=0`） |
@@ -64,7 +95,7 @@
 
 详细全生态排重对比见 [docs/comparison_with_moonopt.md](docs/comparison_with_moonopt.md)：
 
-| 能力维度 | `Freon793/moonopt@0.6.0`（线性稀疏 LP/MILP） | `yujieMamba/moonqp`（连续 ADMM QP） | **`spring1219/moonlp` v1.2.0（本项目）** |
+| 能力维度 | `Freon793/moonopt@0.6.0`（线性稀疏 LP/MILP） | `yujieMamba/moonqp`（连续 ADMM QP） | **`spring1219/moonlp` v1.2.1（本项目）** |
 | :--- | :---: | :---: | :---: |
 | **二阶锥规划（SOCP）** $\|A_k x+b_k\|_2 \le c_k^T x+d_k$ | 不支持 | 不支持 | **原生支持**（Nesterov-Todd 自缩放 Mehrotra 原始-对偶锥内点法 `solve_socp`） |
 | **凸二次约束规划（QCQP）** $\frac{1}{2}x^T P x + q^T x \le r$ | 不支持 | 不支持 | **原生支持**（`add_quad_constraint` 主元 Cholesky 自动二阶锥提升） |
@@ -151,15 +182,15 @@ let rsol = rocket.solve()       // Optimal 2-burn cost = 75.203126
 moon package
 (cd interop_moonopt && moon package)
 python verify/verify_package_consumer.py \
-  _build/publish/spring1219-moonlp-1.2.0.zip \
-  _build/publish/spring1219-moonlp_interop-0.1.1.zip
+  _build/publish/spring1219-moonlp-1.2.1.zip \
+  _build/publish/spring1219-moonlp_interop-0.1.2.zip
 ```
 
 验收器用两个 ZIP 在仓库外建立独立工作区。核心消费者运行建模、求解、原单位乘子与离线验签，互通消费者从单独解压的互通包加载 `adapter`，验证 moonopt 转换、MPS 往返与锥扩展。JS source map 记录实际使用的包内源码路径。缺包、互换、损坏或依赖版本不匹配会导致失败。互通工作区需要已缓存的 `Freon793/moonopt@0.6.0` 或能访问 MoonBit 注册表。可重复指定 `--target` 选择后端，默认验证 Native、JS 和 Wasm-GC。`verify-scipy` 工作流在构建和核查双 ZIP 后执行同一套消费检查。候选包的工程结果来自本地复测。
 
 ## 测试与工程验收
 
-本地 JS、Wasm-GC、Native 各通过严格检查、111 项测试、示例、moonopt 互通和 18 项性能基准。两份独立脚本实时运行全部 13 项算例，核对决策可行性和最优值。风险演示另有三档实时验证。
+本地 JS、Wasm-GC、Native 各通过严格检查、116 项测试、示例、moonopt 互通和 18 项性能基准。两份独立脚本实时运行全部 13 项算例，核对决策可行性和最优值。风险演示另有三档实时验证。
 
 五份历史 MPS 正文的移除记录、替代模型验证和保留的经典数学算例出处见[第三方数据核查表](THIRD_PARTY_DATA.md)。
 
@@ -174,7 +205,7 @@ python verify/verify_package_consumer.py \
 
 ```text
 moonlp/
-├── moon.mod                      # MoonBit 1.0 模块配置 (v1.2.0，零第三方依赖)
+├── moon.mod                      # MoonBit 1.0 模块配置 (v1.2.1，零第三方依赖)
 ├── moon.work                     # 工作区配置（挂载核心库与 interop_moonopt）
 ├── THIRD_PARTY_DATA.md           # 第三方历史基准数据逐项核查、移除记录与自建替代证明
 ├── docs/
@@ -203,7 +234,7 @@ moonlp/
 │   │   ├── main.mbt             # 默认展示、最小圆和稳健组合
 │   │   └── live_cases.mbt        # 五个有独立实时校验的优化算例
 │   ├── risk_demo/main.mbt        # 1% / 5% / 10% 机会约束风险梯度可复现演示
-│   └── scale_bench/main.mbt      # 32 / 64 / 128 规模环状稀疏 LP 耗时与内存测量入口
+│   └── scale_bench/main.mbt      # LP、QP、SOCP 规模基准
 └── verify/
     ├── verify_live_risk.py       # 实时调用 moon run src/risk_demo 与 SciPy 在线对拍脚本
     ├── live_cases.py             # 单行 JSON、有限向量、整数性与目标验证

@@ -1,4 +1,4 @@
-# `spring1219/moonlp` v1.2.0 生态对比与模型验证报告
+# `spring1219/moonlp` v1.2.1 生态对比与模型验证报告
 
 ## 1. MoonBit 已核查的公开优化项目（截至 2026-11-26）
 
@@ -11,15 +11,15 @@
 | **`Luna-Flow/linear-program`** | 2026-11-12 | 轻量级 LP 建模与基础求解 | 无 MILP / QP / MIQP / SOCP |
 | **`paipai-Studio/BlackBoxOptimization`** | 2026-11-12 | 黑盒元启发式 / 群智能优化 | 无精确数学规划、无约束全局最优保证、无 KKT/锥对偶证明 |
 
-### 本项目 `spring1219/moonlp` v1.2.0 的定位与生态净贡献
+### 本项目 `spring1219/moonlp` v1.2.1 的定位与生态净贡献
 
 > **面向 `moonopt` 线性模型的纯 MoonBit 混合整数锥与二次优化扩展库：在保持零外部依赖与 `wasm-gc`/`js`/`native` 三后端一致性的前提下，将 MoonBit 数学规划求解能力从纯线性（`Freon793/moonopt@0.6.0`）与纯连续线性约束 QP（`yujieMamba/moonqp`）扩展至凸二次约束规划（QCQP）、二阶锥规划（SOCP / 旋转二阶锥）及其混合整数分支定界（MIQP / MISOCP）与 Wolfe-Conic 强对偶证明。**
 
 ---
 
-## 2. 核心能力矩阵对比（`moonopt@0.6.0` vs `moonqp` vs `moonlp` v1.2.0）
+## 2. 核心能力矩阵对比（`moonopt@0.6.0` vs `moonqp` vs `moonlp` v1.2.1）
 
-| 能力维度 | `Freon793/moonopt@0.6.0` | `yujieMamba/moonqp` | **`spring1219/moonlp` v1.2.0** |
+| 能力维度 | `Freon793/moonopt@0.6.0` | `yujieMamba/moonqp` | **`spring1219/moonlp` v1.2.1** |
 | :--- | :---: | :---: | :---: |
 | **二阶锥规划（SOCP）** $\|A_k x + b_k\|_2 \le c_k^T x + d_k$ | 不支持 | 不支持 | **原生支持**（Nesterov-Todd 自缩放 + Mehrotra 预测-校正原始-对偶锥内点法 `solve_socp`） |
 | **凸二次约束规划（QCQP）** $\frac{1}{2}x^T P_k x + q_k^T x \le r_k$ | 不支持 | 不支持 | **原生支持**（`add_quad_constraint` 主元 Cholesky 半正定分解自动提升为 Lorentz 锥） |
@@ -72,7 +72,7 @@
 
 ## 5. 复审申报表可直接引用的补充说明（精简版）
 
-> 针对初审意见，我们对截至 2026-11-26 的相关公开优化库（纯线性 LP/MILP 求解器 `Freon793/moonopt@0.6.0` 与纯连续线性约束 ADMM QP 库 `yujieMamba/moonqp`）完成了边界核查，并将项目定位明确升级为 **`v1.2.0` — 面向 `moonopt` 线性模型的纯 MoonBit 混合整数锥与二次优化扩展库**：
+> 针对初审意见，我们对截至 2026-11-26 的相关公开优化库（纯线性 LP/MILP 求解器 `Freon793/moonopt@0.6.0` 与纯连续线性约束 ADMM QP 库 `yujieMamba/moonqp`）完成了边界核查，并将项目定位明确升级为 **`v1.2.1` — 面向 `moonopt` 线性模型的纯 MoonBit 混合整数锥与二次优化扩展库**：
 >
 > 1. **与 `moonopt` 的真实代码级复用与扩展，以及相对已有生态的新增内核**：
 >    - **直接复用与原地扩展 `moonopt`**：通过 `moon.work` 在伴随模块 `interop_moonopt/` 中直接依赖 `Freon793/moonopt@0.6.0`，实现 `from_moonopt(@mopt_model.Model) -> @moonlp.Model` 和带界限检查的 MPS 交接（`write_mps_checked`）——三组端到端案例（生产规划、投资组合、火电机组组合）均先由 `moonopt` 求解线性基线，再直接在 `from_moonopt()` 转换所得的同一模型上原地追加二阶锥/二次目标/离散约束，并实测证明 `moonopt` 会拒绝 `.qps (QUADOBJ)` 且无法求解 CPLEX QCP `.lp`。
@@ -82,4 +82,4 @@
 >    - **风险与离散联合案例 — 波动率硬上限基数约束投资组合（MISOCP）**：`moonopt` 线性基线收益 `10.50%` 但波动率高达 `18.4%`；经 `from_moonopt()` 原地施加 $\|\Sigma^{1/2}w\|_2 \le 10.5\%$ 锥约束与限选 3 只资产约束求得全局最大收益 **`8.11046%`**（`US_Eq 43.21% / Corp_Bond 46.79% / Gold 10.00%`，11 节点，`mip_gap=0`，与 41 子集穷举参考相差小于 `1e-6`）；
 >    - **代码复用与成本核算案例 — 电力机组组合（MILP → MIQP）**：经 `from_moonopt()` 保留全部机组变量与约束并原地追加二次热耗曲线 $a_g p_g^2$，在同样选中 `80 / 55 / 5 MW` 机组组合下，精确核算真实二次总成本 **`3308.30`**（补全线性化 MILP `3220.00` 忽略的 `+88.30` 二次热耗，`mip_gap=0`，误差 `1.64e-11`）；
 >    - **其余工业模型**：2D 圆推力矢量火箭制导 SOCP（`69.7425`，Wolfe-Conic KKT `gap=2.02e-6`）与 2 次点火 MISOCP（`75.2031`）、椭球鲁棒投资组合 SOCP（`-0.026229`）、最小包围圆 5G 基站覆盖 SOCP（`2.321429`）、$L_0$ 稀疏岭回归 MIQP（精准恢复 `{f0, f3}`）与推力死区混杂 MPC MIQP（`41.2281`）。
-> 3. **工程验收**。本地 `wasm-gc`、`js` 和 `native` 三后端各通过严格检查、**111 项测试**、示例、`moonopt` 互通和 18 项性能基准。`verify-scipy` 任务执行三档实时风险核验、全部 13 项算例的实时对拍和双 ZIP 的库外消费检查。[第三方数据核查表](../THIRD_PARTY_DATA.md)
+> 3. **工程验收**。本地 `wasm-gc`、`js` 和 `native` 三后端各通过严格检查、**116 项测试**、示例、`moonopt` 互通和 18 项性能基准。`verify-scipy` 任务执行三档实时风险核验、全部 13 项算例的实时对拍和双 ZIP 的库外消费检查。[第三方数据核查表](../THIRD_PARTY_DATA.md)

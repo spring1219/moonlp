@@ -327,48 +327,6 @@ fn conic_strictly_interior(
 }
 
 ///|
-/// Combine duplicate columns before determining the scale of a linear row.
-fn normalized_socp_row(row : Constraint, num_vars : Int32) -> (Constraint, Double)? {
-  if !is_finite_double(row.rhs) { return None }
-  let positions : Map[Int32, Int32] = Map([])
-  let combined : Array[Term] = []
-  for term in row.terms {
-    let index = term.var_id.index
-    if index < 0 || index >= num_vars || !is_finite_double(term.coeff) { return None }
-    match positions.get(index) {
-      Some(position) => {
-        let coeff = combined[position].coeff + term.coeff
-        if !is_finite_double(coeff) { return None }
-        combined[position] = { ..term, coeff }
-      }
-      None => {
-        positions[index] = combined.length()
-        combined.push(term)
-      }
-    }
-  }
-  let mut scale = 0.0
-  for term in combined {
-    scale = @cmp.maximum(scale, term.coeff.abs())
-  }
-  if scale == 0.0 {
-    scale = if row.rhs == 0.0 { 1.0 } else { row.rhs.abs() }
-  }
-
-  let terms : Array[Term] = []
-  for term in combined {
-    if term.coeff != 0.0 {
-      let coeff = term.coeff / scale
-      if coeff == 0.0 { return None }
-      terms.push({ ..term, coeff })
-    }
-  }
-  let rhs = row.rhs / scale
-  if !is_finite_double(rhs) || (row.rhs != 0.0 && rhs == 0.0) { return None }
-  Some(({ ..row, terms, rhs }, scale))
-}
-
-///|
 /// Equality elimination replaces a variable's stationarity equation with its
 /// fixed value. Recover the equality multipliers in reverse elimination order
 /// because each eliminated row may depend on variables fixed earlier.
@@ -435,23 +393,12 @@ fn solve_socp_internal(
       return (solve_lp(model, config~), [])
     }
   }
-  let normalized_rows : Array[Constraint] = []
-  let scales : Array[Double] = []
-  for row in model.constraints {
-    guard normalized_socp_row(row, model.vars.length()) is Some((normalized, scale)) else {
-      return (Solution::empty(NumericalError, 0, 1), [])
-    }
-    normalized_rows.push(normalized)
-    scales.push(scale)
+  guard normalize_linear_rows(model) is Some((normalized, scales)) else {
+    return (Solution::empty(NumericalError, 0, 1), [])
   }
-
-  let (sol, soc_duals) = solve_socp_normalized({ ..model, constraints: normalized_rows }, config)
-  if sol.status != Optimal { return (sol, soc_duals) }
-  let dual = sol.dual.mapi((i, y) => y / scales[i])
-  if dual.any(y => !is_finite_double(y)) {
-    return (Solution::empty(NumericalError, sol.iterations, 1), [])
-  }
-  ({ ..sol, dual }, soc_duals)
+  let (sol, soc_duals) = solve_socp_normalized(normalized, config)
+  let restored = restore_linear_duals(sol, scales)
+  (restored, if restored.status == sol.status { soc_duals } else { [] })
 }
 
 ///|
@@ -1715,7 +1662,7 @@ pub fn Model::solve_socp_with_duals(self : Model, config~ : SolverConfig = Solve
 }
 
 ///|
-/// Verify a supplied primal/dual witness without running the optimizer.
+/// Verify a continuous model's primal/dual witness without running the optimizer.
 /// Linear multipliers are supplied in original model units. Linear row
 /// violations and multiplier signs are checked in normalized row units.
 pub fn Model::verify_socp_certificate(self : Model, sol : Solution, soc_duals : Array[Array[Double]], cert_tol~ : Double = 1.0e-5) -> SocpCertificate {
@@ -1730,7 +1677,8 @@ pub fn Model::verify_socp_certificate(self : Model, sol : Solution, soc_duals : 
     dual_objective: 0.0,
     certified_optimal: false,
   }
-  if sol.status != Optimal || !is_finite_double(cert_tol) || cert_tol <= 0.0 ||
+  if self.has_integer_vars() || sol.status != Optimal ||
+    !is_finite_double(cert_tol) || cert_tol <= 0.0 ||
     sol.primal.length() != self.vars.length() ||
     sol.dual.length() != self.constraints.length() ||
     soc_duals.length() != self.soc_constraints.length() {
@@ -1827,7 +1775,7 @@ pub fn Model::verify_socp_certificate(self : Model, sol : Solution, soc_duals : 
   let mut dual_ok = true
   let mut max_dv = 0.0
   for i = 0; i < m; i = i + 1 {
-    guard normalized_socp_row(self.constraints[i], n) is Some((c, row_scale)) else {
+    guard normalized_linear_row(self.constraints[i], n) is Some((c, row_scale)) else {
       return invalid
     }
     let y_min = sense_sign * sol.dual[i] * row_scale

@@ -544,7 +544,7 @@ pub fn Model::verify_solution(
   sol : Solution,
   tol~ : Double = 1.0e-5,
 ) -> Bool {
-  if sol.status != Optimal {
+  if sol.status != Optimal || !is_finite_double(tol) || tol < 0.0 {
     return false
   }
   if sol.primal.length() != self.vars.length() {
@@ -560,7 +560,7 @@ pub fn Model::verify_solution(
       return false
     }
     let v = self.vars[i]
-    if x < v.lb - tol || x > v.ub + tol {
+    if v.lb.is_nan() || v.ub.is_nan() || x < v.lb - tol || x > v.ub + tol {
       return false
     }
     match v.kind {
@@ -586,12 +586,16 @@ pub fn Model::verify_solution(
       return false
     }
   }
-  if !is_finite_double(obj_val) ||
-    (obj_val - sol.objective).abs() > tol * (1.0 + obj_val.abs()) {
+  let objective_error = (obj_val - sol.objective).abs()
+  if !is_finite_double(obj_val) || !is_finite_double(objective_error) ||
+    objective_error / (1.0 + obj_val.abs()) > tol {
     return false
   }
+  let for_simplex = !self.has_quad_obj() && !self.has_soc_constraints()
   for c_idx = 0; c_idx < self.constraints.length(); c_idx = c_idx + 1 {
-    let c = self.constraints[c_idx]
+    guard normalized_linear_row(self.constraints[c_idx], self.vars.length(), for_simplex~) is Some((c, _)) else {
+      return false
+    }
     let mut lhs = 0.0
     for j = 0; j < c.terms.length(); j = j + 1 {
       let t = c.terms[j]

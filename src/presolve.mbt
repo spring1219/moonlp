@@ -211,6 +211,29 @@ pub fn Model::solve_presolved(
   self : Model,
   config~ : SolverConfig = SolverConfig::default(),
 ) -> Solution {
+  if self.has_integer_vars() || self.has_quad_obj() || self.has_soc_constraints() {
+    let sol = self.solve_after_presolve(config)
+    return if sol.status == Optimal && !self.verify_solution(sol, tol=config.tol) {
+      self.solve(config~)
+    } else {
+      sol
+    }
+  }
+  if !valid_lp_input(self, config) {
+    return Solution::empty(NumericalError, 0, 1)
+  }
+  guard normalize_linear_rows(self, for_simplex=true) is Some((normalized, scales)) else {
+    return Solution::empty(NumericalError, 0, 1)
+  }
+  let sol = normalized.solve_after_presolve(config)
+  if sol.status == Optimal && normalized.max_lp_violation(sol) > config.tol {
+    return self.solve(config~)
+  }
+  restore_linear_duals(sol, scales)
+}
+
+///|
+fn Model::solve_after_presolve(self : Model, config : SolverConfig) -> Solution {
   let (reduced, report, kept_orig_indices, lb_source, ub_source) = self.presolve_with_map(
     config.tol,
   )

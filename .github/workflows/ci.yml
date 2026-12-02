@@ -32,6 +32,8 @@ jobs:
           moon run interop_moonopt --target ${{ matrix.target }}
           moon run src/risk_demo --target ${{ matrix.target }} -- 5
           moon run src/scale_bench --release --target ${{ matrix.target }} -- 64
+          moon run src/scale_bench --release --target ${{ matrix.target }} -- --mode qp 32
+          moon run src/scale_bench --release --target ${{ matrix.target }} -- --mode socp 16
           moon bench --release --target ${{ matrix.target }}
 
   verify-scipy:

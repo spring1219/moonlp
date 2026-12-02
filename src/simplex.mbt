@@ -326,12 +326,30 @@ fn has_extreme_scale(model : Model) -> Bool {
 }
 
 ///|
+fn valid_lp_input(model : Model, config : SolverConfig) -> Bool {
+  is_finite_double(config.tol) && config.tol > 0.0 &&
+  is_finite_double(model.obj_constant) &&
+  model.vars.all(v => !v.lb.is_nan() && !v.ub.is_nan() && is_finite_double(v.obj))
+}
+
+///|
 /// Solve the LP relaxation of a Model using Two-Phase Simplex with automatic
 /// Ruiz equilibration scaling on poorly-scaled matrices (including MILP relaxations).
 pub fn solve_lp(
   model : Model,
   config~ : SolverConfig = SolverConfig::default(),
 ) -> Solution {
+  if !valid_lp_input(model, config) {
+    return Solution::empty(NumericalError, 0, 1)
+  }
+  guard normalize_linear_rows(model, for_simplex=true) is Some((normalized, scales)) else {
+    return Solution::empty(NumericalError, 0, 1)
+  }
+  restore_linear_duals(solve_lp_normalized(normalized, config), scales)
+}
+
+///|
+fn solve_lp_normalized(model : Model, config : SolverConfig) -> Solution {
   if needs_auto_scaling(model) {
     let (sol_s, _) = solve_lp_relaxation_scaled(model, passes=6, config~)
     let viol_s = model.max_lp_violation(sol_s)

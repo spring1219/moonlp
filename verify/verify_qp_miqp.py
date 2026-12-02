@@ -1,5 +1,5 @@
 """
-Independent mathematical cross-verification for moonlp v1.2.0 QP & MIQP models.
+Independent mathematical cross-verification for moonlp v1.2.1 QP & MIQP models.
 Uses live MoonBit decisions, NumPy and SciPy, with subset enumeration for MIQP.
 """
 import itertools

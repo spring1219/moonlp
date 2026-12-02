@@ -277,8 +277,11 @@ pub fn Model::solve_scaled(
     rc.push(ssol.reduced_costs[j] / rep.col_scales[j])
   }
 
-  (
-    { ..ssol, primal, dual, reduced_costs: rc, },
-    rep,
-  )
+  let restored = { ..ssol, primal, dual, reduced_costs: rc }
+  if !self.has_quad_obj() && !self.has_soc_constraints() &&
+    (!self.verify_solution(restored, tol=config.tol) ||
+      dual.any(y => !is_finite_double(y)) || rc.any(value => !is_finite_double(value))) {
+    return (self.solve(config~), rep)
+  }
+  (restored, rep)
 }
