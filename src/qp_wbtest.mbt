@@ -379,3 +379,54 @@ test "76. [v1.0 MIQP Model] Hybrid Switched-Thruster Deadzone MPC (max 3 firings
   }
   assert_true(firings <= 3 && firings >= 1)
 }
+
+///|
+test "bounded tiny-curvature QPs never misreport Unbounded and early stops return MaxIterations" {
+  // 1) Bounded tiny positive curvature with nonnegativity: min 1e-10 x^2 + y^2 - x, x,y >= 0
+  let m1 = Model::new(Minimize)
+  let x1 = m1.add_continuous_var("x", lb=0.0, obj=-1.0)
+  let y1 = m1.add_continuous_var("y", lb=0.0)
+  m1.add_quad_obj_term(x1, x1, 1.0e-10)
+  m1.add_quad_obj_term(y1, y1, 1.0)
+  let s1 = m1.solve()
+  assert_true(s1.status != Unbounded)
+  if s1.status == Optimal {
+    assert_true(m1.certify_qp_solution(s1, tol=1.0e-5).certified_optimal)
+  }
+
+  // 2) Bounded tiny curvature without inequalities (equality-only KKT path): min 1e-14 x^2 + y^2 - x
+  let m2 = Model::new(Minimize)
+  let x2 = m2.add_continuous_var("x", lb=-1.0e308, ub=1.0e308, obj=-1.0)
+  let y2 = m2.add_continuous_var("y", lb=-1.0e308, ub=1.0e308)
+  m2.add_quad_obj_term(x2, x2, 1.0e-14)
+  m2.add_quad_obj_term(y2, y2, 1.0)
+  let s2 = m2.solve()
+  assert_true(s2.status != Unbounded)
+
+  // 3) Bounded tiny linear slope + PSD QP: min y^2 - x s.t. 1e-10 x + y <= 1, x,y >= 0
+  let m3 = Model::new(Minimize)
+  let x3 = m3.add_continuous_var("x", lb=0.0, obj=-1.0)
+  let y3 = m3.add_continuous_var("y", lb=0.0)
+  m3.add_quad_obj_term(y3, y3, 1.0)
+  m3.add_constraint("cap", [{ var_id: x3, coeff: 1.0e-10 }, { var_id: y3, coeff: 1.0 }], Le, 1.0)
+  let s3 = m3.solve()
+  assert_true(s3.status != Unbounded)
+  if s3.status == Optimal {
+    assert_true(m3.certify_qp_solution(s3, tol=1.0e-5).certified_optimal)
+  }
+
+  // 4) Genuinely unbounded PSD QP still returns Unbounded
+  let m4 = Model::new(Minimize)
+  let _ = m4.add_continuous_var("x", lb=0.0, obj=-1.0)
+  let y4 = m4.add_continuous_var("y", lb=0.0)
+  m4.add_quad_obj_term(y4, y4, 1.0)
+  assert_eq(m4.solve().status, Unbounded)
+
+  // 5) Early-stopped QP returns MaxIterations (never Optimal)
+  let mk = build_markowitz_portfolio_qp(target_return=0.08)
+  for lim in [0, 1] {
+    let cfg : SolverConfig = { ..SolverConfig::default(), max_iters: lim }
+    let smk = mk.solve(config=cfg)
+    assert_eq(smk.status, MaxIterations)
+  }
+}

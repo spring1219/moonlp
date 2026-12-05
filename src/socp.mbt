@@ -157,7 +157,6 @@ fn compute_nt_scaling(
   }
   let a = 1.0 / (w0 + 1.0)
   let nt : NtScaling = { dim, eta, w0, v, a, lam: Array::make(dim, 0.0), }
-  // Compute lam = W * z_slice
   let z_slice = Array::make(dim, 0.0)
   for j = 0; j < dim; j = j + 1 {
     z_slice[j] = z[off + j]
@@ -327,16 +326,31 @@ fn conic_strictly_interior(
 }
 
 ///|
-/// Equality elimination replaces a variable's stationarity equation with its
-/// fixed value. Recover the equality multipliers in reverse elimination order
-/// because each eliminated row may depend on variables fixed earlier.
-fn recover_fixed_socp_equalities(
+priv enum SocpPresolveFix {
+  EqFix(Int32, Int32, Double)
+  BoundFix(Int32, Int32, Int32)
+  ActivityFix(Int32, Bool, Array[(Int32, Double, Int32, Int32)])
+  ZeroConeFix(Int32, Array[(Int32, Int32, Double)])
+}
+
+///|
+/// Presolve bound/equality/activity elimination replaces a fixed variable's
+/// stationarity equation with its fixed value. Recover the corresponding row
+/// multipliers in reverse elimination order so original-model KKT certificates
+/// stay exact even when inequalities or activity bounds fix variables (e.g.
+/// `w_i <= 0.5 * z_i` with `z_i = 0` in MISOCP Branch-and-Bound).
+fn recover_fixed_socp_duals(
   model : Model,
   sol : Solution,
   soc_duals : Array[Array[Double]],
-  fixes : Array[(Int32, Int32, Double)],
+  fixes : Array[SocpPresolveFix],
+  bound_row_coeff : Array[Double],
 ) -> Bool {
   if fixes.length() == 0 { return true }
+  let sense_sign = match model.sense {
+    Minimize => 1.0
+    Maximize => -1.0
+  }
   let residual = model.vars.map(v => v.obj)
   for term in model.quad_terms {
     let i = term.var1.index
@@ -366,17 +380,333 @@ fn recover_fixed_socp_equalities(
   }
   if residual.any(value => !is_finite_double(value)) { return false }
   for k = fixes.length() - 1; k >= 0; k = k - 1 {
-    let (variable, row, coeff) = fixes[k]
-    let multiplier = residual[variable] / coeff
-    if !is_finite_double(multiplier) { return false }
-    sol.dual[row] = multiplier
-    for term in model.constraints[row].terms {
-      let j = term.var_id.index
-      residual[j] = residual[j] - term.coeff * multiplier
-      if !is_finite_double(residual[j]) { return false }
+    match fixes[k] {
+      EqFix(variable, row, coeff) => {
+        let multiplier = residual[variable] / coeff
+        if !is_finite_double(multiplier) { return false }
+        sol.dual[row] = sol.dual[row] + multiplier
+        for term in model.constraints[row].terms {
+          let j = term.var_id.index
+          residual[j] = residual[j] - term.coeff * multiplier
+          if !is_finite_double(residual[j]) { return false }
+        }
+      }
+      BoundFix(variable, lb_row, ub_row) => {
+        let r_min = sense_sign * residual[variable]
+        if r_min > 0.0 && lb_row >= 0 {
+          let coeff = bound_row_coeff[lb_row]
+          let multiplier = residual[variable] / coeff
+          if !is_finite_double(multiplier) { return false }
+          sol.dual[lb_row] = sol.dual[lb_row] + multiplier
+          for term in model.constraints[lb_row].terms {
+            let j = term.var_id.index
+            residual[j] = residual[j] - term.coeff * multiplier
+            if !is_finite_double(residual[j]) { return false }
+          }
+        } else if r_min < 0.0 && ub_row >= 0 {
+          let coeff = bound_row_coeff[ub_row]
+          let multiplier = residual[variable] / coeff
+          if !is_finite_double(multiplier) { return false }
+          sol.dual[ub_row] = sol.dual[ub_row] + multiplier
+          for term in model.constraints[ub_row].terms {
+            let j = term.var_id.index
+            residual[j] = residual[j] - term.coeff * multiplier
+            if !is_finite_double(residual[j]) { return false }
+          }
+        }
+      }
+      ActivityFix(row, is_le_dir, entries) => {
+        let mut y_min = 0.0
+        for entry in entries {
+          let (vidx, coeff, _, _) = entry
+          let r_min = sense_sign * residual[vidx]
+          let ratio = r_min / coeff
+          if !is_finite_double(ratio) { return false }
+          if is_le_dir {
+            if ratio < y_min { y_min = ratio }
+          } else {
+            if ratio > y_min { y_min = ratio }
+          }
+        }
+        let row_mult = sense_sign * y_min
+        if !is_finite_double(row_mult) { return false }
+        sol.dual[row] = sol.dual[row] + row_mult
+        for term in model.constraints[row].terms {
+          let j = term.var_id.index
+          residual[j] = residual[j] - term.coeff * row_mult
+          if !is_finite_double(residual[j]) { return false }
+        }
+        for entry in entries {
+          let (vidx, coeff, lb_row, ub_row) = entry
+          let r_min = sense_sign * residual[vidx]
+          let fixed_to_lb = (is_le_dir && coeff > 0.0) || (!is_le_dir && coeff < 0.0)
+          if fixed_to_lb && r_min > 0.0 && lb_row >= 0 {
+            let c_lb = bound_row_coeff[lb_row]
+            let m_lb = residual[vidx] / c_lb
+            if !is_finite_double(m_lb) { return false }
+            sol.dual[lb_row] = sol.dual[lb_row] + m_lb
+            for term in model.constraints[lb_row].terms {
+              let j = term.var_id.index
+              residual[j] = residual[j] - term.coeff * m_lb
+              if !is_finite_double(residual[j]) { return false }
+            }
+          } else if !fixed_to_lb && r_min < 0.0 && ub_row >= 0 {
+            let c_ub = bound_row_coeff[ub_row]
+            let m_ub = residual[vidx] / c_ub
+            if !is_finite_double(m_ub) { return false }
+            sol.dual[ub_row] = sol.dual[ub_row] + m_ub
+            for term in model.constraints[ub_row].terms {
+              let j = term.var_id.index
+              residual[j] = residual[j] - term.coeff * m_ub
+              if !is_finite_double(residual[j]) { return false }
+            }
+          }
+        }
+      }
+      ZeroConeFix(cone_idx, entries) => {
+        let sc = model.soc_constraints[cone_idx]
+        let zk = soc_duals[cone_idx]
+        for idx = entries.length() - 1; idx >= 0; idx = idx - 1 {
+          let (vidx, comp, coeff) = entries[idx]
+          let z_comp = -cone_sign * residual[vidx] / coeff
+          if !is_finite_double(z_comp) { return false }
+          zk[comp] = zk[comp] + z_comp
+          for term in sc.norm_exprs[comp - 1].terms {
+            let j = term.var_id.index
+            residual[j] = residual[j] + cone_sign * term.coeff * z_comp
+            if !is_finite_double(residual[j]) { return false }
+          }
+        }
+        let mut tail = 0.0
+        for comp = 1; comp < zk.length(); comp = comp + 1 {
+          tail = @math.hypot(tail, zk[comp])
+        }
+        if !is_finite_double(tail) { return false }
+        zk[0] = tail
+        for term in sc.rhs_expr.terms {
+          let j = term.var_id.index
+          residual[j] = residual[j] + cone_sign * term.coeff * tail
+          if !is_finite_double(residual[j]) { return false }
+        }
+      }
     }
   }
   true
+}
+
+///|
+/// Check whether a normalized direction `d` is a mathematically strict conic
+/// recession ray (zero loose positive slack on single-sign rows/cones, so
+/// bounded slender ellipses or tilted cones are never misclassified as Unbounded).
+fn check_socp_recession_ray_vec(
+  d : Array[Double],
+  c_vec : Array[Double],
+  c_norm : Double,
+  a_rows : Array[Array[Double]],
+  g_rows : Array[Array[Double]],
+  m_lin : Int32,
+  cone_offs : Array[Int32],
+  cone_dims : Array[Int32],
+) -> Bool {
+  let n = d.length()
+  let mut cd = 0.0
+  for j = 0; j < n; j = j + 1 {
+    cd = cd + c_vec[j] * d[j]
+  }
+  let c_scale = if c_norm > 1.0 { c_norm } else { 1.0 }
+  if !is_finite_double(cd) || cd >= -1.0e-8 * c_scale {
+    return false
+  }
+  // Linear equalities: A d = 0 (only allow floating-point cancellation when
+  // both positive and negative terms are present and cancel within 1e-12)
+  for i = 0; i < a_rows.length(); i = i + 1 {
+    let arow = a_rows[i]
+    let mut sum = 0.0
+    let mut pos = 0.0
+    let mut neg = 0.0
+    for j = 0; j < n; j = j + 1 {
+      let term = arow[j] * d[j]
+      sum = sum + term
+      if term > 0.0 {
+        pos = pos + term
+      } else if term < 0.0 {
+        neg = neg - term
+      }
+    }
+    if !is_finite_double(sum) {
+      return false
+    }
+    if sum != 0.0 {
+      let cancel = if pos < neg { pos } else { neg }
+      if cancel <= 0.0 || sum.abs() > 1.0e-12 * cancel {
+        return false
+      }
+    }
+  }
+  // Linear inequalities (including variable bounds): G_lin d <= 0
+  for i = 0; i < m_lin; i = i + 1 {
+    let grow = g_rows[i]
+    let mut sum = 0.0
+    let mut neg = 0.0
+    for j = 0; j < n; j = j + 1 {
+      let term = grow[j] * d[j]
+      sum = sum + term
+      if term < 0.0 {
+        neg = neg - term
+      }
+    }
+    if !is_finite_double(sum) {
+      return false
+    }
+    if sum > 0.0 {
+      if neg <= 0.0 || sum > 1.0e-12 * neg {
+        return false
+      }
+    }
+  }
+  // Every Second-Order Cone k (including quadratic-objective epigraph cone):
+  //   u0 = -(G_k d)_0 >= 0  AND  (u0 - u_max)(u0 + u_max) - sum_{r != r_max} u_r^2 >= 0
+  for k = 0; k < cone_dims.length(); k = k + 1 {
+    let off = cone_offs[k]
+    let dim = cone_dims[k]
+    let row0 = g_rows[off]
+    let mut g0 = 0.0
+    let mut pos0 = 0.0
+    let mut neg0 = 0.0
+    for j = 0; j < n; j = j + 1 {
+      let term = row0[j] * d[j]
+      g0 = g0 + term
+      if term > 0.0 {
+        pos0 = pos0 + term
+      } else if term < 0.0 {
+        neg0 = neg0 - term
+      }
+    }
+    if !is_finite_double(g0) {
+      return false
+    }
+    let mut u0 = -g0
+    if u0 < 0.0 {
+      let cancel0 = if pos0 < neg0 { pos0 } else { neg0 }
+      if cancel0 > 0.0 && u0.abs() <= 1.0e-12 * cancel0 {
+        u0 = 0.0
+      } else {
+        return false
+      }
+    }
+    let u_tail : Array[Double] = []
+    let mut u_max = 0.0
+    let mut max_idx = -1
+    for r = 1; r < dim; r = r + 1 {
+      let rowr = g_rows[off + r]
+      let mut gr = 0.0
+      let mut posr = 0.0
+      let mut negr = 0.0
+      for j = 0; j < n; j = j + 1 {
+        let term = rowr[j] * d[j]
+        gr = gr + term
+        if term > 0.0 {
+          posr = posr + term
+        } else if term < 0.0 {
+          negr = negr - term
+        }
+      }
+      if !is_finite_double(gr) {
+        return false
+      }
+      let cancelr = if posr < negr { posr } else { negr }
+      let ur = if cancelr > 0.0 && gr.abs() <= 1.0e-12 * cancelr {
+        0.0
+      } else {
+        (-gr).abs()
+      }
+      u_tail.push(ur)
+      if ur > u_max {
+        u_max = ur
+        max_idx = u_tail.length() - 1
+      }
+    }
+    if u0 < u_max {
+      return false
+    }
+    let mut rest_max = 0.0
+    for r = 0; r < u_tail.length(); r = r + 1 {
+      if r != max_idx && u_tail[r] > rest_max {
+        rest_max = u_tail[r]
+      }
+    }
+    if u0 == u_max && rest_max > 0.0 {
+      return false
+    }
+    if rest_max > 0.0 {
+      let mut scaled_sq = 0.0
+      for r = 0; r < u_tail.length(); r = r + 1 {
+        if r != max_idx {
+          let ratio = u_tail[r] / rest_max
+          scaled_sq = scaled_sq + ratio * ratio
+        }
+      }
+      let margin = (u0 - u_max) * (u0 + u_max) - rest_max * rest_max * scaled_sq
+      if !is_finite_double(margin) || margin < 0.0 {
+        return false
+      }
+    }
+  }
+  true
+}
+
+///|
+fn is_socp_recession_ray(
+  x : Array[Double],
+  x0 : Array[Double],
+  c_vec : Array[Double],
+  c_norm : Double,
+  a_rows : Array[Array[Double]],
+  g_rows : Array[Array[Double]],
+  m_lin : Int32,
+  cone_offs : Array[Int32],
+  cone_dims : Array[Int32],
+) -> Bool {
+  let n = x.length()
+  let d_raw = Array::make(n, 0.0)
+  let mut d_inf = 0.0
+  for j = 0; j < n; j = j + 1 {
+    let dj = x[j] - x0[j]
+    d_raw[j] = dj
+    if dj.abs() > d_inf {
+      d_inf = dj.abs()
+    }
+  }
+  if !is_finite_double(d_inf) || d_inf <= 1.0e6 {
+    return false
+  }
+  for j = 0; j < n; j = j + 1 {
+    d_raw[j] = d_raw[j] / d_inf
+  }
+  if check_socp_recession_ray_vec(
+      d_raw, c_vec, c_norm, a_rows, g_rows, m_lin, cone_offs, cone_dims,
+    ) {
+    return true
+  }
+  // Also test with tiny numerical coordinate noise (< 1e-12) snapped to 0.0
+  let d_clean = Array::make(n, 0.0)
+  let mut c_inf = 0.0
+  for j = 0; j < n; j = j + 1 {
+    let dj = if d_raw[j].abs() < 1.0e-12 { 0.0 } else { d_raw[j] }
+    d_clean[j] = dj
+    if dj.abs() > c_inf {
+      c_inf = dj.abs()
+    }
+  }
+  if c_inf > 0.0 {
+    for j = 0; j < n; j = j + 1 {
+      d_clean[j] = d_clean[j] / c_inf
+    }
+    return check_socp_recession_ray_vec(
+      d_clean, c_vec, c_norm, a_rows, g_rows, m_lin, cone_offs, cone_dims,
+    )
+  }
+  false
 }
 
 ///|
@@ -421,7 +751,7 @@ fn solve_socp_normalized(
   let lb_source = Array::make(n_orig, -1)
   let ub_source = Array::make(n_orig, -1)
   let bound_row_coeff = Array::make(m_user, 0.0)
-  let equality_fixes : Array[(Int32, Int32, Double)] = []
+  let presolve_fixes : Array[SocpPresolveFix] = []
   let fixed_val = Array::make(n_orig, 0.0)
   let is_fixed = Array::make(n_orig, false)
 
@@ -443,9 +773,10 @@ fn solve_socp_normalized(
     }
   }
 
-  // Iterative singleton bound tightening (up to 4 passes)
+  // Iterative singleton bound tightening & zero-RHS cone elimination (up to 6 passes)
   let skip_row = Array::make(m_user, false)
-  for _pass = 0; _pass < 4; _pass = _pass + 1 {
+  let skip_soc = Array::make(n_soc, false)
+  for _pass = 0; _pass < 6; _pass = _pass + 1 {
     let mut changed = false
     for i = 0; i < m_user; i = i + 1 {
       if skip_row[i] {
@@ -515,7 +846,13 @@ fn solve_socp_normalized(
             eff_lb[s_var] >= eff_ub[s_var] - 1.0e-12 {
             is_fixed[s_var] = true
             fixed_val[s_var] = 0.5 * (eff_lb[s_var] + eff_ub[s_var])
-            if eff_rel == Eq { equality_fixes.push((s_var, i, s_coeff)) }
+            if eff_rel == Eq {
+              presolve_fixes.push(EqFix(s_var, i, s_coeff))
+            } else {
+              presolve_fixes.push(
+                BoundFix(s_var, lb_source[s_var], ub_source[s_var]),
+              )
+            }
             changed = true
           }
           skip_row[i] = true
@@ -568,9 +905,11 @@ fn solve_socp_normalized(
               return (Solution::empty(Infeasible, 0, 1), [])
             }
             if rhs - min_act <= 1.0e-12 {
+              let act_entries : Array[(Int32, Double, Int32, Int32)] = []
               for r = 0; r < row_vars.length(); r = r + 1 {
                 let j = row_vars[r]
                 let a = row_coeffs[r]
+                act_entries.push((j, a, lb_source[j], ub_source[j]))
                 if a > 0.0 {
                   eff_ub[j] = eff_lb[j]
                   is_fixed[j] = true
@@ -583,6 +922,7 @@ fn solve_socp_normalized(
                   changed = true
                 }
               }
+              presolve_fixes.push(ActivityFix(i, true, act_entries))
               skip_row[i] = true
             }
           }
@@ -613,9 +953,11 @@ fn solve_socp_normalized(
               return (Solution::empty(Infeasible, 0, 1), [])
             }
             if max_act - rhs <= 1.0e-12 {
+              let act_entries : Array[(Int32, Double, Int32, Int32)] = []
               for r = 0; r < row_vars.length(); r = r + 1 {
                 let j = row_vars[r]
                 let a = row_coeffs[r]
+                act_entries.push((j, a, lb_source[j], ub_source[j]))
                 if a > 0.0 {
                   eff_lb[j] = eff_ub[j]
                   is_fixed[j] = true
@@ -628,9 +970,112 @@ fn solve_socp_normalized(
                   changed = true
                 }
               }
+              presolve_fixes.push(ActivityFix(i, false, act_entries))
               skip_row[i] = true
             }
           }
+        }
+      }
+    }
+    // Zero-RHS Second-Order Cone elimination: if rhs_expr(x) reduces to constant <= 0
+    // (e.g. ||[ux_t, uy_t]||_2 <= u_max * z_t when B&B fixes z_t = 0), every singleton
+    // norm expression is forced to 0, restoring Slater interiority for the remaining cones.
+    for k = 0; k < n_soc; k = k + 1 {
+      if skip_soc[k] {
+        continue
+      }
+      let sc = model.soc_constraints[k]
+      let mut rhs_val = sc.rhs_expr.constant
+      let mut rhs_all_fixed = true
+      for ti = 0; ti < sc.rhs_expr.terms.length(); ti = ti + 1 {
+        let t = sc.rhs_expr.terms[ti]
+        if !is_finite_double(t.coeff) {
+          return (Solution::empty(NumericalError, 0, 1), [])
+        }
+        let idx = t.var_id.index
+        if is_fixed[idx] {
+          rhs_val = rhs_val + t.coeff * fixed_val[idx]
+        } else if t.coeff != 0.0 {
+          rhs_all_fixed = false
+          break
+        }
+      }
+      if !rhs_all_fixed {
+        continue
+      }
+      if !is_finite_double(rhs_val) {
+        return (Solution::empty(NumericalError, 0, 1), [])
+      }
+      if rhs_val < -config.tol {
+        return (Solution::empty(Infeasible, 0, 1), [])
+      }
+      if rhs_val <= 0.0 && sc.norm_exprs.length() > 0 {
+        let mut can_elim = true
+        for comp = 0; comp < sc.norm_exprs.length(); comp = comp + 1 {
+          let ex = sc.norm_exprs[comp]
+          let mut s_var = -1
+          let mut nz = 0
+          for ti = 0; ti < ex.terms.length(); ti = ti + 1 {
+            let t = ex.terms[ti]
+            if !is_finite_double(t.coeff) {
+              return (Solution::empty(NumericalError, 0, 1), [])
+            }
+            let idx = t.var_id.index
+            if !is_fixed[idx] && t.coeff != 0.0 {
+              if s_var == -1 || s_var == idx {
+                s_var = idx
+                nz = 1
+              } else {
+                nz = 2
+                break
+              }
+            }
+          }
+          if nz > 1 {
+            can_elim = false
+            break
+          }
+        }
+        if can_elim {
+          let cone_entries : Array[(Int32, Int32, Double)] = []
+          for comp = 0; comp < sc.norm_exprs.length(); comp = comp + 1 {
+            let ex = sc.norm_exprs[comp]
+            let mut cval = ex.constant
+            let mut s_var = -1
+            let mut s_coeff = 0.0
+            for ti = 0; ti < ex.terms.length(); ti = ti + 1 {
+              let t = ex.terms[ti]
+              let idx = t.var_id.index
+              if is_fixed[idx] {
+                cval = cval + t.coeff * fixed_val[idx]
+              } else if t.coeff != 0.0 {
+                s_var = idx
+                s_coeff = s_coeff + t.coeff
+              }
+            }
+            if s_var == -1 || s_coeff.abs() <= 1.0e-30 {
+              if cval.abs() > config.tol {
+                return (Solution::empty(Infeasible, 0, 1), [])
+              }
+            } else {
+              let fval = -cval / s_coeff
+              if !is_finite_double(fval) {
+                return (Solution::empty(NumericalError, 0, 1), [])
+              }
+              if fval < eff_lb[s_var] - config.tol ||
+                fval > eff_ub[s_var] + config.tol {
+                return (Solution::empty(Infeasible, 0, 1), [])
+              }
+              eff_lb[s_var] = fval
+              eff_ub[s_var] = fval
+              is_fixed[s_var] = true
+              fixed_val[s_var] = fval
+              cone_entries.push((s_var, 1 + comp, s_coeff))
+              changed = true
+            }
+          }
+          presolve_fixes.push(ZeroConeFix(k, cone_entries))
+          skip_soc[k] = true
         }
       }
     }
@@ -668,7 +1113,7 @@ fn solve_socp_normalized(
       for k = 0; k < n_soc; k = k + 1 {
         empty_z.push(Array::make(1 + model.soc_constraints[k].norm_exprs.length(), 0.0))
       }
-      if !recover_fixed_socp_equalities(model, sol, empty_z, equality_fixes) {
+      if !recover_fixed_socp_duals(model, sol, empty_z, presolve_fixes, bound_row_coeff) {
         return (Solution::empty(NumericalError, 0, 1), [])
       }
       return (sol, empty_z)
@@ -822,6 +1267,9 @@ fn solve_socp_normalized(
   let soc_to_lin_row = Array::make(n_soc, -1)
 
   for k = 0; k < n_soc; k = k + 1 {
+    if skip_soc[k] {
+      continue
+    }
     let sc = model.soc_constraints[k]
     if sc.norm_exprs.length() == 0 {
       let r0 = Array::make(n, 0.0)
@@ -851,6 +1299,9 @@ fn solve_socp_normalized(
   let cone_scales = Array::make(n_soc, 1.0)
   let soc_to_cone_idx = Array::make(n_soc, -1)
   for k = 0; k < n_soc; k = k + 1 {
+    if skip_soc[k] {
+      continue
+    }
     let sc = model.soc_constraints[k]
     if sc.norm_exprs.length() == 0 {
       continue
@@ -955,6 +1406,29 @@ fn solve_socp_normalized(
   let m = g_rows.length()
   let num_cones = cone_dims.length()
   let nu = (m_lin + num_cones).to_double()
+  if m == 0 {
+    // All cones eliminated by zero-RHS presolve and no linear inequalities remain
+    let lin_model : Model = {
+      ..model.clone_with_bounds(eff_lb, eff_ub),
+      soc_constraints: [],
+    }
+    let lp_sol = solve_lp(lin_model, config~)
+    if lp_sol.status != Optimal {
+      return (lp_sol, [])
+    }
+    let empty_z : Array[Array[Double]] = []
+    for k = 0; k < n_soc; k = k + 1 {
+      empty_z.push(
+        Array::make(1 + model.soc_constraints[k].norm_exprs.length(), 0.0),
+      )
+    }
+    if !recover_fixed_socp_duals(
+        model, lp_sol, empty_z, presolve_fixes, bound_row_coeff,
+      ) {
+      return (Solution::empty(NumericalError, lp_sol.iterations, 1), [])
+    }
+    return (lp_sol, empty_z)
+  }
 
   // 5. Fast linear feasibility pre-check via solve_lp
   let feas_model = make_zero_obj_model(model)
@@ -1036,6 +1510,11 @@ fn solve_socp_normalized(
   let stop_tol = if config.tol < 1.0e-10 { config.tol } else { 1.0e-10 }
   let mut iters = 0
   let mut converged = false
+  let mut has_best = false
+  let mut best_err = 1.0e300
+  let mut best_x : Array[Double] = []
+  let mut best_y : Array[Double] = []
+  let mut best_z : Array[Double] = []
 
   let r_d = Array::make(n, 0.0)
   let r_p = Array::make(p, 0.0)
@@ -1139,6 +1618,22 @@ fn solve_socp_normalized(
       break
     }
 
+    // Track the best near-feasible primal-dual iterate so a late numerical bounce
+    // never discards an already-converged (e.g. 1e-10) optimal solution.
+    if p_err <= 1.0e-5 && d_err <= 1.0e-5 {
+      let mut err_max = if p_err > d_err { p_err } else { d_err }
+      if gap_rel > err_max {
+        err_max = gap_rel
+      }
+      if err_max < best_err {
+        best_err = err_max
+        best_x = x.copy()
+        best_y = y.copy()
+        best_z = z.copy()
+        has_best = true
+      }
+    }
+
     // Conic Farkas infeasibility check (e.g. disjoint Second-Order Cones or infeasible MISOCP node!)
     if yz_inf > 1.0e4 {
       let mut aty_gtz_inf = 0.0
@@ -1154,80 +1649,34 @@ fn solve_socp_normalized(
     }
 
     // Verified conic recession-ray unboundedness check:
-    // Only report Unbounded when x significantly exceeds problem RHS scale AND
-    // the normalized direction d = (x - x0) / ||x - x0||_inf satisfies all conic recession laws:
-    //   (1) strictly improving objective: c^T d < -1e-6
-    //   (2) linear equalities:            ||A d||_inf <= 1e-5
-    //   (3) linear inequalities:          (G d)_i <= 1e-5 for all i < m_lin
-    //   (4) every Second-Order Cone k:    -(G_k d)_0 >= ||(G_k d)_{1:}||_2 - 1e-5
+    // Require a primal-feasible anchor (either unscaled residual small or x0 feasible)
+    // AND a strictly verified zero-slack conic recession ray d (never accepts small
+    // positive cone/linear violations on bounded ellipses or tilted cones).
     let rhs_scale = 1.0 + (if b_norm > h_norm { b_norm } else { h_norm })
     if x_inf > 1.0e9 && x_inf > 1.0e3 * rhs_scale && p_err < 1.0e-3 {
-      let d_ray = Array::make(n, 0.0)
-      let mut d_inf = 0.0
-      for j = 0; j < n; j = j + 1 {
-        let dj = x[j] - x0[j]
-        d_ray[j] = dj
-        if dj.abs() > d_inf {
-          d_inf = dj.abs()
+      let mut anchor_ok = p_res_raw <= 1.0e-6 * rhs_scale
+      if !anchor_ok {
+        let p0 = fixed_val.copy()
+        for a = 0; a < n_act_orig; a = a + 1 {
+          p0[act_to_orig[a]] = x0[a]
         }
+        let s0 : Solution = {
+          status: Optimal,
+          objective: model.eval_objective(p0),
+          primal: p0,
+          dual: Array::make(m_user, 0.0),
+          reduced_costs: Array::make(n_orig, 0.0),
+          iterations: 0,
+          nodes_explored: 1,
+          mip_gap: 0.0,
+        }
+        anchor_ok = model.max_lp_violation(s0) <= 1.0e-5
       }
-      if d_inf > 1.0e6 {
-        let mut cd = 0.0
-        for j = 0; j < n; j = j + 1 {
-          d_ray[j] = d_ray[j] / d_inf
-          cd = cd + c_vec[j] * d_ray[j]
-        }
-        if cd < -1.0e-6 {
-          let mut ray_ok = true
-          for i = 0; i < p; i = i + 1 {
-            let mut adi = 0.0
-            for j = 0; j < n; j = j + 1 {
-              adi = adi + a_rows[i][j] * d_ray[j]
-            }
-            if adi.abs() > 1.0e-5 {
-              ray_ok = false
-              break
-            }
-          }
-          if ray_ok {
-            for i = 0; i < m_lin; i = i + 1 {
-              let mut gdi = 0.0
-              let grow = g_rows[i]
-              for j = 0; j < n; j = j + 1 {
-                gdi = gdi + grow[j] * d_ray[j]
-              }
-              if gdi > 1.0e-5 {
-                ray_ok = false
-                break
-              }
-            }
-          }
-          if ray_ok {
-            for k = 0; k < num_cones; k = k + 1 {
-              let off = cone_offs[k]
-              let dim = cone_dims[k]
-              let mut g0 = 0.0
-              for j = 0; j < n; j = j + 1 {
-                g0 = g0 + g_rows[off][j] * d_ray[j]
-              }
-              let mut tail_sq = 0.0
-              for r = 1; r < dim; r = r + 1 {
-                let mut gr = 0.0
-                for j = 0; j < n; j = j + 1 {
-                  gr = gr + g_rows[off + r][j] * d_ray[j]
-                }
-                tail_sq = tail_sq + gr * gr
-              }
-              if -g0 + 1.0e-5 < d_sqrt(tail_sq) {
-                ray_ok = false
-                break
-              }
-            }
-          }
-          if ray_ok {
-            return (Solution::empty(Unbounded, iters, 1), [])
-          }
-        }
+      if anchor_ok &&
+        is_socp_recession_ray(
+          x, x0, c_vec, c_norm, a_rows, g_rows, m_lin, cone_offs, cone_dims,
+        ) {
+        return (Solution::empty(Unbounded, iters, 1), [])
       }
     }
 
@@ -1334,9 +1783,14 @@ fn solve_socp_normalized(
             }
           }
         }
-        // -(rho * W_k^2 + reg_d I)
+        // -(rho * W_k^2 + cone_reg I)
+        let cone_reg = if _attempt == 0 && !has_epi && rho * eta2 < 1.0 {
+          reg_d * rho * eta2
+        } else {
+          reg_d
+        }
         let b0 = n + p + off
-        kkt[b0][b0] = -(rho * eta2 * (nt.w0 * nt.w0 + v_sq) + reg_d)
+        kkt[b0][b0] = -(rho * eta2 * (nt.w0 * nt.w0 + v_sq) + cone_reg)
         for i = 1; i < dim; i = i + 1 {
           let w2_0i = rho * eta2 * (2.0 * nt.w0 * nt.v[i - 1])
           kkt[b0][b0 + i] = -w2_0i
@@ -1347,7 +1801,7 @@ fn solve_socp_normalized(
           for j = 1; j < dim; j = j + 1 {
             let mut val = rho * eta2 * (2.0 * vi * nt.v[j - 1])
             if i == j {
-              val = val + rho * eta2 + reg_d
+              val = val + rho * eta2 + cone_reg
             }
             kkt[b0 + i][b0 + j] = -val
           }
@@ -1517,6 +1971,20 @@ fn solve_socp_normalized(
     iters = iters + 1
   }
 
+  // If the loop exited without hitting stop_tol (e.g. late-iteration floating-point
+  // bounce), restore the best near-feasible primal-dual iterate before certification.
+  if !converged && has_best {
+    for j = 0; j < n; j = j + 1 {
+      x[j] = best_x[j]
+    }
+    for i = 0; i < p; i = i + 1 {
+      y[i] = best_y[i]
+    }
+    for i = 0; i < m; i = i + 1 {
+      z[i] = best_z[i]
+    }
+  }
+
   // Reconstruct primal, user linear duals, and per-SOC dual vectors
   let primal = fixed_val.copy()
   for a = 0; a < n_act_orig; a = a + 1 {
@@ -1547,7 +2015,11 @@ fn solve_socp_normalized(
 
   let soc_duals : Array[Array[Double]] = []
   for k = 0; k < n_soc; k = k + 1 {
-    if soc_to_lin_row[k] >= 0 {
+    if skip_soc[k] {
+      soc_duals.push(
+        Array::make(1 + model.soc_constraints[k].norm_exprs.length(), 0.0),
+      )
+    } else if soc_to_lin_row[k] >= 0 {
       soc_duals.push([z[soc_to_lin_row[k]]])
     } else {
       let cidx = soc_to_cone_idx[k]
@@ -1579,50 +2051,61 @@ fn solve_socp_normalized(
     1.0e-5
   }
   let primal_ok = model.max_lp_violation(sol) <= check_tol
+  let eq_ok = recover_fixed_socp_duals(model, sol, soc_duals, presolve_fixes, bound_row_coeff)
   if !converged {
-    // Check if the final dual iterate forms a valid Conic Farkas infeasibility certificate
-    let y_inf_f = vec_inf_norm(y)
-    let z_inf_f = vec_inf_norm(z)
-    let yz_inf_f = if y_inf_f > z_inf_f { y_inf_f } else { z_inf_f }
-    if yz_inf_f > 10.0 {
-      let aty_gtz = Array::make(n, 0.0)
-      for i = 0; i < p; i = i + 1 {
-        let arow = a_rows[i]
-        let yi = y[i]
-        for j = 0; j < n; j = j + 1 {
-          aty_gtz[j] = aty_gtz[j] + arow[j] * yi
+    // Only check Conic Farkas infeasibility after at least 1 IPM step when primal is NOT feasible
+    if iters > 0 && !primal_ok {
+      let y_inf_f = vec_inf_norm(y)
+      let z_inf_f = vec_inf_norm(z)
+      let yz_inf_f = if y_inf_f > z_inf_f { y_inf_f } else { z_inf_f }
+      if yz_inf_f > 10.0 {
+        let aty_gtz = Array::make(n, 0.0)
+        for i = 0; i < p; i = i + 1 {
+          let arow = a_rows[i]
+          let yi = y[i]
+          for j = 0; j < n; j = j + 1 {
+            aty_gtz[j] = aty_gtz[j] + arow[j] * yi
+          }
+        }
+        for i = 0; i < m; i = i + 1 {
+          let grow = g_rows[i]
+          let zi = z[i]
+          for j = 0; j < n; j = j + 1 {
+            aty_gtz[j] = aty_gtz[j] + grow[j] * zi
+          }
+        }
+        let mut by_hz_f = 0.0
+        for i = 0; i < p; i = i + 1 {
+          by_hz_f = by_hz_f + b_vec[i] * y[i]
+        }
+        for i = 0; i < m; i = i + 1 {
+          by_hz_f = by_hz_f + h_rhs[i] * z[i]
+        }
+        if vec_inf_norm(aty_gtz) / yz_inf_f <= 1.0e-4 &&
+          by_hz_f / yz_inf_f < -1.0e-5 {
+          return (Solution::empty(Infeasible, iters, 1), [])
         }
       }
-      for i = 0; i < m; i = i + 1 {
-        let grow = g_rows[i]
-        let zi = z[i]
-        for j = 0; j < n; j = j + 1 {
-          aty_gtz[j] = aty_gtz[j] + grow[j] * zi
-        }
+    }
+    // Never accept an unconverged early-stopped iterate as Optimal unless it passes
+    // full continuous Conic KKT + strong-duality certification.
+    if primal_ok && eq_ok {
+      let cert_tol = if config.tol * 100.0 > 1.0e-6 {
+        config.tol * 100.0
+      } else {
+        1.0e-6
       }
-      let mut by_hz_f = 0.0
-      for i = 0; i < p; i = i + 1 {
-        by_hz_f = by_hz_f + b_vec[i] * y[i]
-      }
-      for i = 0; i < m; i = i + 1 {
-        by_hz_f = by_hz_f + h_rhs[i] * z[i]
-      }
-      if vec_inf_norm(aty_gtz) / yz_inf_f <= 1.0e-4 &&
-        by_hz_f / yz_inf_f < -1.0e-5 {
-        return (Solution::empty(Infeasible, iters, 1), [])
+      let cert = model.verify_continuous_socp_certificate(sol, soc_duals, cert_tol~)
+      if cert.certified_optimal {
+        return (sol, soc_duals)
       }
     }
-    if !primal_ok {
-      if iters >= config.max_iters {
-        return (Solution::empty(MaxIterations, iters, 1), [])
-      }
-      return (Solution::empty(NumericalError, iters, 1), [])
+    if iters >= max_ipm_iters {
+      return (Solution::empty(MaxIterations, iters, 1), [])
     }
-  }
-  if !primal_ok {
     return (Solution::empty(NumericalError, iters, 1), [])
   }
-  if !recover_fixed_socp_equalities(model, sol, soc_duals, equality_fixes) {
+  if !primal_ok || !eq_ok {
     return (Solution::empty(NumericalError, iters, 1), [])
   }
   (sol, soc_duals)
@@ -1666,6 +2149,31 @@ pub fn Model::solve_socp_with_duals(self : Model, config~ : SolverConfig = Solve
 /// Linear multipliers are supplied in original model units. Linear row
 /// violations and multiplier signs are checked in normalized row units.
 pub fn Model::verify_socp_certificate(self : Model, sol : Solution, soc_duals : Array[Array[Double]], cert_tol~ : Double = 1.0e-5) -> SocpCertificate {
+  if self.has_integer_vars() {
+    return {
+      primal_feasible: false,
+      dual_conic_feasible: false,
+      max_primal_violation: 1.0e300,
+      max_cone_violation: 1.0e300,
+      max_dual_violation: 1.0e300,
+      duality_gap: 1.0e300,
+      primal_objective: 0.0,
+      dual_objective: 0.0,
+      certified_optimal: false,
+    }
+  }
+  self.verify_continuous_socp_certificate(sol, soc_duals, cert_tol~)
+}
+
+///|
+/// Internal continuous-relaxation certificate check shared by `verify_socp_certificate`
+/// and SOCP/MISOCP node solvers.
+fn Model::verify_continuous_socp_certificate(
+  self : Model,
+  sol : Solution,
+  soc_duals : Array[Array[Double]],
+  cert_tol~ : Double = 1.0e-5,
+) -> SocpCertificate {
   let invalid : SocpCertificate = {
     primal_feasible: false,
     dual_conic_feasible: false,
@@ -1677,7 +2185,7 @@ pub fn Model::verify_socp_certificate(self : Model, sol : Solution, soc_duals : 
     dual_objective: 0.0,
     certified_optimal: false,
   }
-  if self.has_integer_vars() || sol.status != Optimal ||
+  if sol.status != Optimal ||
     !is_finite_double(cert_tol) || cert_tol <= 0.0 ||
     sol.primal.length() != self.vars.length() ||
     sol.dual.length() != self.constraints.length() ||
@@ -1698,7 +2206,7 @@ pub fn Model::verify_socp_certificate(self : Model, sol : Solution, soc_duals : 
     return invalid
   }
   if !self.has_soc_constraints() {
-    let qcert = self.certify_qp_solution(sol, tol=cert_tol)
+    let qcert = self.certify_continuous_qp(sol, cert_tol)
     return {
         primal_feasible: qcert.primal_feasible,
         dual_conic_feasible: qcert.dual_feasible,

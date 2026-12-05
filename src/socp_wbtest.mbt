@@ -703,3 +703,183 @@ test "eliminated SOCP equalities recover multipliers in reverse order" {
   assert_approx(solution.dual[0], -1.0, 1.0e-6)
   assert_true(coupled.verify_socp_certificate(solution, cones).certified_optimal)
 }
+
+///|
+test "bounded slender ellipses and slanted cones never misreport Unbounded" {
+  // 1) Slender 2D ellipse: max x s.t. ||(1e-10 x, y)||_2 <= 1 (true opt = 1e10)
+  let ell = Model::new(Maximize)
+  let x1 = ell.add_continuous_var("x", lb=-1.0e308, ub=1.0e308, obj=1.0)
+  let y1 = ell.add_continuous_var("y", lb=-1.0e308, ub=1.0e308)
+  ell.add_soc_constraint(
+    "slender_ellipse",
+    [LinearExpr::from_var(x1, coeff=1.0e-10), LinearExpr::from_var(y1)],
+    LinearExpr::zero().add_const(1.0),
+  )
+  let (s_ell, c_ell) = ell.solve_socp_certified()
+  assert_eq(s_ell.status, Optimal)
+  assert_true(c_ell.certified_optimal)
+  assert_true((s_ell.objective - 1.0e10).abs() <= 1.0e5)
+
+  // 2) Extreme slender ellipse ||(1e-15 x, y)||_2 <= 1: never Unbounded
+  let ell2 = Model::new(Maximize)
+  let x2 = ell2.add_continuous_var("x", lb=-1.0e308, ub=1.0e308, obj=1.0)
+  let y2 = ell2.add_continuous_var("y", lb=-1.0e308, ub=1.0e308)
+  ell2.add_soc_constraint(
+    "extreme_ellipse",
+    [LinearExpr::from_var(x2, coeff=1.0e-15), LinearExpr::from_var(y2)],
+    LinearExpr::zero().add_const(1.0),
+  )
+  let (s_ell2, c_ell2) = ell2.solve_socp_certified()
+  assert_true(s_ell2.status != Unbounded)
+  if s_ell2.status == Optimal {
+    assert_true(c_ell2.certified_optimal)
+  }
+
+  // 3) Bounded slanted cones ||(x, eps * x)||_2 <= x + 1, x >= 0 (eps = 1e-5 and 1e-100)
+  for eps in [1.0e-5, 1.0e-100] {
+    let slant = Model::new(Maximize)
+    let xs = slant.add_continuous_var("x", lb=0.0, obj=1.0)
+    slant.add_soc_constraint(
+      "slanted",
+      [LinearExpr::from_var(xs), LinearExpr::from_var(xs, coeff=eps)],
+      LinearExpr::from_var(xs).add_const(1.0),
+    )
+    let (s_sl, c_sl) = slant.solve_socp_certified()
+    assert_true(s_sl.status != Unbounded)
+    if s_sl.status == Optimal {
+      assert_true(c_sl.certified_optimal)
+    }
+  }
+
+  // 4) Bounded mixed linear + SOC with tiny linear slope: 1e-10 x + y <= 1
+  let mix = Model::new(Maximize)
+  let xm = mix.add_continuous_var("x", lb=0.0, obj=1.0)
+  let ym = mix.add_continuous_var("y", lb=0.0)
+  mix.add_constraint("tiny_slope", [{ var_id: xm, coeff: 1.0e-10 }, { var_id: ym, coeff: 1.0 }], Le, 1.0)
+  mix.add_soc_constraint("ball_y", [LinearExpr::from_var(ym)], LinearExpr::zero().add_const(10.0))
+  let (s_mix, c_mix) = mix.solve_socp_certified()
+  assert_true(s_mix.status != Unbounded)
+  if s_mix.status == Optimal {
+    assert_true(c_mix.certified_optimal)
+  }
+}
+
+///|
+test "genuinely unbounded cones stay Unbounded while infeasible cones with rays do not" {
+  // 1) Truly unbounded 1D cone: max x s.t. ||x||_2 <= x + 1, x >= 0
+  let u1 = Model::new(Maximize)
+  let x1 = u1.add_continuous_var("x", lb=0.0, obj=1.0)
+  u1.add_soc_constraint("open1d", [LinearExpr::from_var(x1)], LinearExpr::from_var(x1).add_const(1.0))
+  assert_eq(u1.solve().status, Unbounded)
+
+  // 2) Truly unbounded 2D cone with orthogonal free variable: max x s.t. ||(x, y)||_2 <= x + 1
+  let u2 = Model::new(Maximize)
+  let x2 = u2.add_continuous_var("x", lb=0.0, obj=1.0)
+  let y2 = u2.add_continuous_var("y", lb=-1.0e308, ub=1.0e308)
+  u2.add_soc_constraint(
+    "open2d",
+    [LinearExpr::from_var(x2), LinearExpr::from_var(y2)],
+    LinearExpr::from_var(x2).add_const(1.0),
+  )
+  assert_eq(u2.solve().status, Unbounded)
+
+  // 3) Strongly infeasible cone that STILL has homogeneous recession ray d = (1):
+  //    ||(x, 2)||_2 <= x - 1, x >= 0  (infeasible for all x, must NEVER report Unbounded!)
+  let inf_ray = Model::new(Maximize)
+  let x3 = inf_ray.add_continuous_var("x", lb=0.0, obj=1.0)
+  inf_ray.add_soc_constraint(
+    "shifted_infeasible",
+    [LinearExpr::from_var(x3), LinearExpr::zero().add_const(2.0)],
+    LinearExpr::from_var(x3).add_const(-1.0),
+  )
+  let s_inf = inf_ray.solve()
+  assert_true(s_inf.status != Unbounded)
+  assert_true(s_inf.status != Optimal)
+}
+
+///|
+test "early-stopped SOCP and MISOCP never misreport unconverged iterates as Optimal" {
+  // 1) Simple 2D disk: max 3x + 4y s.t. ||(x, y)||_2 <= 5 (true opt = 25)
+  let disk = Model::new(Maximize)
+  let x = disk.add_continuous_var("x", lb=-1.0e308, ub=1.0e308, obj=3.0)
+  let y = disk.add_continuous_var("y", lb=-1.0e308, ub=1.0e308, obj=4.0)
+  disk.add_soc_constraint(
+    "disk",
+    [LinearExpr::from_var(x), LinearExpr::from_var(y)],
+    LinearExpr::zero().add_const(5.0),
+  )
+  for lim in [0, 1, 2] {
+    let cfg : SolverConfig = { ..SolverConfig::default(), max_iters: lim }
+    let (sol, cert) = disk.solve_socp_certified(config=cfg)
+    assert_eq(sol.status, MaxIterations)
+    assert_false(cert.certified_optimal)
+  }
+
+  // 2) Chance-constrained SOCP early stop
+  let cc = build_chance_constrained_socp(z_alpha=1.644854)
+  for lim in [0, 1, 2] {
+    let cfg : SolverConfig = { ..SolverConfig::default(), max_iters: lim }
+    let (sol, cert) = cc.solve_socp_certified(config=cfg)
+    assert_eq(sol.status, MaxIterations)
+    assert_false(cert.certified_optimal)
+  }
+
+  // 3) Simultaneous quadratic objective + SOC (Rocket Guidance) early stop
+  let mpc = build_isotropic_thrust_mpc_socp(horizon=4, u_max=1.0)
+  let cfg1 : SolverConfig = { ..SolverConfig::default(), max_iters: 1 }
+  let (s_mpc, c_mpc) = mpc.solve_socp_certified(config=cfg1)
+  assert_eq(s_mpc.status, MaxIterations)
+  assert_false(c_mpc.certified_optimal)
+
+  // 4) MISOCP early stop must not report Optimal
+  let misocp = build_vol_capped_cardinality_misocp(max_assets=3, vol_cap=0.105)
+  let s_misocp = misocp.solve(config=cfg1)
+  assert_true(s_misocp.status != Optimal)
+}
+
+///|
+test "presolve inequality-fixed, activity-fixed, and zero-RHS cones recover certified duals" {
+  // 1) Inequality-fixed variable: w in [0, 0.5] with w <= 0
+  let m_ineq = Model::new(Maximize)
+  let w = m_ineq.add_continuous_var("w", lb=0.0, ub=0.5, obj=1.0)
+  let x = m_ineq.add_continuous_var("x", lb=0.0, ub=1.0, obj=2.0)
+  m_ineq.add_constraint("fix_w", [{ var_id: w, coeff: 1.0 }], Le, 0.0)
+  m_ineq.add_soc_constraint("cap_x", [LinearExpr::from_var(x)], LinearExpr::zero().add_const(0.5))
+  let (s1, c1) = m_ineq.solve_socp_certified()
+  assert_eq(s1.status, Optimal)
+  assert_approx(s1.objective, 1.0, 1.0e-6)
+  assert_true(c1.certified_optimal)
+
+  // 2) Multi-variable activity fixing: z1 + z2 <= 0 with z1, z2 >= 0
+  let m_act = Model::new(Maximize)
+  let z1 = m_act.add_continuous_var("z1", lb=0.0, ub=1.0, obj=2.0)
+  let z2 = m_act.add_continuous_var("z2", lb=0.0, ub=1.0, obj=5.0)
+  let xa = m_act.add_continuous_var("x", lb=0.0, ub=2.0, obj=1.0)
+  m_act.add_constraint("sum_zero", [{ var_id: z1, coeff: 1.0 }, { var_id: z2, coeff: 1.0 }], Le, 0.0)
+  m_act.add_soc_constraint("cap_xa", [LinearExpr::from_var(xa)], LinearExpr::zero().add_const(1.0))
+  let (s2, c2) = m_act.solve_socp_certified()
+  assert_eq(s2.status, Optimal)
+  assert_approx(s2.objective, 1.0, 1.0e-6)
+  assert_true(c2.certified_optimal)
+
+  // 3) Zero-RHS cone elimination: ||(ux, uy)||_2 <= 0 with quadratic obj + active cone
+  let m_zc = Model::new(Minimize)
+  let ux = m_zc.add_continuous_var("ux", lb=-1.0, ub=1.0, obj=1.0)
+  let uy = m_zc.add_continuous_var("uy", lb=-1.0, ub=1.0, obj=-2.0)
+  let xz = m_zc.add_continuous_var("x", lb=-2.0, ub=2.0, obj=1.0)
+  m_zc.add_quad_obj_term(ux, ux, 0.5)
+  m_zc.add_quad_obj_term(uy, uy, 0.5)
+  m_zc.add_soc_constraint(
+    "zero_cone",
+    [LinearExpr::from_var(ux), LinearExpr::from_var(uy)],
+    LinearExpr::zero(),
+  )
+  m_zc.add_soc_constraint("unit_x", [LinearExpr::from_var(xz)], LinearExpr::zero().add_const(1.0))
+  let (s3, c3) = m_zc.solve_socp_certified()
+  assert_eq(s3.status, Optimal)
+  assert_approx(s3.primal[0], 0.0, 1.0e-6)
+  assert_approx(s3.primal[1], 0.0, 1.0e-6)
+  assert_approx(s3.primal[2], -1.0, 1.0e-6)
+  assert_approx(s3.objective, -1.0, 1.0e-6)
+  assert_true(c3.certified_optimal)
+}

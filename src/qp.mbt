@@ -205,6 +205,147 @@ fn vec_inf_norm(v : Array[Double]) -> Double {
 }
 
 ///|
+/// Strict zero-slack QP recession ray check (never accepts tiny positive
+/// curvature or positive inequality slope as Unbounded).
+fn check_qp_recession_ray_vec(
+  d : Array[Double],
+  g_vec : Array[Double],
+  g_norm : Double,
+  h_mat : Array[Array[Double]],
+  a_rows : Array[Array[Double]],
+  g_rows : Array[Array[Double]],
+) -> Bool {
+  let n = d.length()
+  let mut gd = 0.0
+  for i = 0; i < n; i = i + 1 {
+    gd = gd + g_vec[i] * d[i]
+  }
+  let g_scale = if g_norm > 1.0 { g_norm } else { 1.0 }
+  if !is_finite_double(gd) || gd >= -1.0e-8 * g_scale {
+    return false
+  }
+  // Curvature H d = 0 (strict row-relative cancellation)
+  for i = 0; i < n; i = i + 1 {
+    let hrow = h_mat[i]
+    let mut sum = 0.0
+    let mut pos = 0.0
+    let mut neg = 0.0
+    for j = 0; j < n; j = j + 1 {
+      let term = hrow[j] * d[j]
+      sum = sum + term
+      if term > 0.0 {
+        pos = pos + term
+      } else if term < 0.0 {
+        neg = neg - term
+      }
+    }
+    if !is_finite_double(sum) {
+      return false
+    }
+    if sum != 0.0 {
+      let cancel = if pos < neg { pos } else { neg }
+      if cancel <= 0.0 || sum.abs() > 1.0e-12 * cancel {
+        return false
+      }
+    }
+  }
+  // Equalities A d = 0
+  for i = 0; i < a_rows.length(); i = i + 1 {
+    let arow = a_rows[i]
+    let mut sum = 0.0
+    let mut pos = 0.0
+    let mut neg = 0.0
+    for j = 0; j < n; j = j + 1 {
+      let term = arow[j] * d[j]
+      sum = sum + term
+      if term > 0.0 {
+        pos = pos + term
+      } else if term < 0.0 {
+        neg = neg - term
+      }
+    }
+    if !is_finite_double(sum) {
+      return false
+    }
+    if sum != 0.0 {
+      let cancel = if pos < neg { pos } else { neg }
+      if cancel <= 0.0 || sum.abs() > 1.0e-12 * cancel {
+        return false
+      }
+    }
+  }
+  // Inequalities G d <= 0
+  for i = 0; i < g_rows.length(); i = i + 1 {
+    let grow = g_rows[i]
+    let mut sum = 0.0
+    let mut neg = 0.0
+    for j = 0; j < n; j = j + 1 {
+      let term = grow[j] * d[j]
+      sum = sum + term
+      if term < 0.0 {
+        neg = neg - term
+      }
+    }
+    if !is_finite_double(sum) {
+      return false
+    }
+    if sum > 0.0 {
+      if neg <= 0.0 || sum > 1.0e-12 * neg {
+        return false
+      }
+    }
+  }
+  true
+}
+
+///|
+fn is_qp_recession_ray(
+  d_in : Array[Double],
+  g_vec : Array[Double],
+  g_norm : Double,
+  h_mat : Array[Array[Double]],
+  a_rows : Array[Array[Double]],
+  g_rows : Array[Array[Double]],
+) -> Bool {
+  let n = d_in.length()
+  let d_raw = Array::make(n, 0.0)
+  let mut d_norm = 0.0
+  for i = 0; i < n; i = i + 1 {
+    d_raw[i] = d_in[i]
+    if d_raw[i].abs() > d_norm {
+      d_norm = d_raw[i].abs()
+    }
+  }
+  if !is_finite_double(d_norm) || d_norm <= 0.0 {
+    return false
+  }
+  for i = 0; i < n; i = i + 1 {
+    d_raw[i] = d_raw[i] / d_norm
+  }
+  if check_qp_recession_ray_vec(d_raw, g_vec, g_norm, h_mat, a_rows, g_rows) {
+    return true
+  }
+  let d_clean = Array::make(n, 0.0)
+  let mut c_norm = 0.0
+  for i = 0; i < n; i = i + 1 {
+    let di = if d_raw[i].abs() < 1.0e-12 { 0.0 } else { d_raw[i] }
+    d_clean[i] = di
+    if di.abs() > c_norm {
+      c_norm = di.abs()
+    }
+  }
+  if c_norm > 0.0 {
+    for i = 0; i < n; i = i + 1 {
+      d_clean[i] = d_clean[i] / c_norm
+    }
+    return check_qp_recession_ray_vec(
+      d_clean, g_vec, g_norm, h_mat, a_rows, g_rows,
+    )
+  }
+  false
+}
+
+///|
 /// Solve a Convex Quadratic Program (continuous relaxation if integer variables exist)
 /// using a Scale-Normalized Mehrotra Predictor-Corrector Primal-Dual Interior-Point Method.
 pub fn solve_qp(
@@ -546,44 +687,11 @@ fn solve_qp_normalized(model : Model, config : SolverConfig) -> Solution {
           // Verify recession ray d = (x - x0) / ||x - x0||_inf
           if is_finite_double(x_inf) && x_inf > 1.0e6 {
             let d = Array::make(n, 0.0)
-            let mut d_norm = 0.0
             for i = 0; i < n; i = i + 1 {
               d[i] = x[i] - x0[i]
-              if d[i].abs() > d_norm {
-                d_norm = d[i].abs()
-              }
             }
-            if d_norm > 0.0 {
-              for i = 0; i < n; i = i + 1 {
-                d[i] = d[i] / d_norm
-              }
-              let mut hd_inf = 0.0
-              let mut gd = 0.0
-              for i = 0; i < n; i = i + 1 {
-                gd = gd + g_vec[i] * d[i]
-                let mut hdi = 0.0
-                for j = 0; j < n; j = j + 1 {
-                  hdi = hdi + h_mat[i][j] * d[j]
-                }
-                if hdi.abs() > hd_inf {
-                  hd_inf = hdi.abs()
-                }
-              }
-              let mut ad_inf = 0.0
-              for i = 0; i < p; i = i + 1 {
-                let mut adi = 0.0
-                for j = 0; j < n; j = j + 1 {
-                  adi = adi + a_rows[i][j] * d[j]
-                }
-                if adi.abs() > ad_inf {
-                  ad_inf = adi.abs()
-                }
-              }
-              if hd_inf <= 1.0e-5 * (1.0 + h_norm) &&
-                ad_inf <= 1.0e-5 &&
-                gd < -1.0e-7 {
-                return Solution::empty(Unbounded, 1, 1)
-              }
+            if is_qp_recession_ray(d, g_vec, g_norm, h_mat, a_rows, []) {
+              return Solution::empty(Unbounded, 1, 1)
             }
           }
           return Solution::empty(NumericalError, 1, 1)
@@ -726,57 +834,18 @@ fn solve_qp_normalized(model : Model, config : SolverConfig) -> Solution {
     }
 
     // Detect unbounded convex QP (e.g. rank-deficient H with negative linear slope along ray)
-    if x_inf > 1.0e11 && p_err < 1.0e-3 {
+    let rhs_scale_qp = 1.0 +
+      (if b_norm > h_rhs_norm { b_norm } else { h_rhs_norm })
+    if x_inf > 1.0e11 &&
+      x_inf > 1.0e3 * rhs_scale_qp &&
+      p_err < 1.0e-3 &&
+      p_res_raw <= 1.0e-4 * rhs_scale_qp {
       let d = Array::make(n, 0.0)
-      let mut d_norm = 0.0
       for i = 0; i < n; i = i + 1 {
         d[i] = x[i] - x0[i]
-        if d[i].abs() > d_norm {
-          d_norm = d[i].abs()
-        }
       }
-      if d_norm > 0.0 {
-        for i = 0; i < n; i = i + 1 {
-          d[i] = d[i] / d_norm
-        }
-        let mut hd_inf = 0.0
-        let mut gd = 0.0
-        for i = 0; i < n; i = i + 1 {
-          gd = gd + g_vec[i] * d[i]
-          let mut hdi = 0.0
-          for j = 0; j < n; j = j + 1 {
-            hdi = hdi + h_mat[i][j] * d[j]
-          }
-          if hdi.abs() > hd_inf {
-            hd_inf = hdi.abs()
-          }
-        }
-        let mut ad_inf = 0.0
-        for i = 0; i < p; i = i + 1 {
-          let mut adi = 0.0
-          for j = 0; j < n; j = j + 1 {
-            adi = adi + a_rows[i][j] * d[j]
-          }
-          if adi.abs() > ad_inf {
-            ad_inf = adi.abs()
-          }
-        }
-        let mut max_g_d = -1.0e300
-        for i = 0; i < m; i = i + 1 {
-          let mut gdi = 0.0
-          for j = 0; j < n; j = j + 1 {
-            gdi = gdi + g_rows[i][j] * d[j]
-          }
-          if gdi > max_g_d {
-            max_g_d = gdi
-          }
-        }
-        if hd_inf <= 1.0e-5 * (1.0 + h_norm) &&
-          ad_inf <= 1.0e-5 &&
-          max_g_d <= 1.0e-5 &&
-          gd < -1.0e-7 {
-          return Solution::empty(Unbounded, iters, 1)
-        }
+      if is_qp_recession_ray(d, g_vec, g_norm, h_mat, a_rows, g_rows) {
+        return Solution::empty(Unbounded, iters, 1)
       }
     }
 
@@ -1004,7 +1073,7 @@ fn solve_qp_normalized(model : Model, config : SolverConfig) -> Solution {
     if cert.certified_optimal {
       return sol
     }
-    if iters >= config.max_iters {
+    if iters >= max_ipm_iters {
       return Solution::empty(MaxIterations, iters, 1)
     }
     return Solution::empty(NumericalError, iters, 1)
